@@ -11,20 +11,26 @@
     <main>
       <canvas id="game" aria-label="VETO game"></canvas>
       <section id="attract" class="overlay">
-        <div class="card">
+        <div class="attract-title">
           <h1>VETO</h1>
           <p>Stop the bad moves.</p>
           <p class="prompt">Press to start</p>
-          <h2>Today top 5</h2>
-          <p id="board">—</p>
         </div>
+        <aside class="leaderboard"><h2>Today top 5</h2><p id="board">—</p></aside>
+        <p id="replay-label" class="replay-label" hidden>Last best catch</p>
       </section>
       <section id="result" class="overlay" hidden>
-        <div class="card">
-          <h1 id="result-rank"></h1>
-          <p id="result-details"></p>
-          <p id="result-streak"></p>
-          <p class="prompt">Press to start</p>
+        <div class="result-layout">
+          <div class="card result-card">
+            <h1 id="result-rank"></h1>
+            <p id="result-details"><span>Caught <strong id="result-caught"></strong></span> · <span>False <strong id="result-false"></strong></span> · <span>Score <strong id="result-score"></strong></span></p>
+            <p id="result-streak"></p>
+            <p class="prompt">Press to start</p>
+          </div>
+          <div id="result-replay" class="result-replay" hidden>
+            <h2>Best catch</h2>
+            <canvas id="replay" aria-label="Best catch replay"></canvas>
+          </div>
         </div>
       </section>
       <section id="about" class="overlay" aria-label="About" hidden>

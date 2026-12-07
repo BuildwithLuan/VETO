@@ -1,20 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRoundRenderer, sizeCanvas } from '../src/render';
-import { createGame, defaultConfig, step, type GameState } from '../src';
+import { createGame, defaultConfig, observe, step, type GameState } from '../src';
 
 function context(width = 1000, height = 700) {
+  const sky = {
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })), setTransform: vi.fn(),
+    fillStyle: '', fillRect: vi.fn(), beginPath: vi.fn(), ellipse: vi.fn(), fill: vi.fn(),
+  };
+  const skyCanvas = { width: 0, height: 0, getContext: vi.fn(() => sky) };
   const canvas = {
     get width() { return width; }, set width(value: number) { width = value; },
     get height() { return height; }, set height(value: number) { height = value; },
     style: { width: '', height: '' },
-  } as HTMLCanvasElement;
+    ownerDocument: { createElement: vi.fn(() => skyCanvas) },
+  } as unknown as HTMLCanvasElement;
   const ctx = {
     canvas, fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: '', textBaseline: '',
-    save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), fillRect: vi.fn(),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), translate: vi.fn(), fillRect: vi.fn(),
     beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), closePath: vi.fn(),
-    fill: vi.fn(), stroke: vi.fn(), clip: vi.fn(), fillText: vi.fn(),
+    fill: vi.fn(), stroke: vi.fn(), clip: vi.fn(), fillText: vi.fn(), ellipse: vi.fn(), arc: vi.fn(), drawImage: vi.fn(),
   };
-  return { canvas, ctx, drawing: ctx as unknown as CanvasRenderingContext2D };
+  return { canvas, ctx, sky, skyCanvas, drawing: ctx as unknown as CanvasRenderingContext2D };
 }
 
 function until(state: GameState, predicate: (state: GameState) => boolean): GameState {
@@ -44,14 +51,18 @@ describe('canvas rendering', () => {
   });
 
   it('fits landscape and portrait views to the backing store and draws the HUD and five lanes', () => {
-    const { ctx, drawing, canvas } = context();
+    const { ctx, sky, skyCanvas, drawing, canvas } = context();
     const render = createRoundRenderer();
     const state = { ...game(0), score: 230, streak: 10, shields: 0, tick: 120 };
     const snapshot = structuredClone(state);
     const size = sizeCanvas(canvas, 1000, 700, 2);
     render.render(drawing, state, size);
     expect(ctx.setTransform).toHaveBeenLastCalledWith(2, 0, 0, 2, 0, 0);
-    expect(ctx.moveTo).toHaveBeenCalledTimes(7); // six lane boundaries and the ship
+    expect(skyCanvas.width).toBe(1029);
+    expect(skyCanvas.height).toBe(720);
+    expect(sky.fillRect).toHaveBeenCalledWith(0, 0, 1000, 700);
+    expect(ctx.drawImage).toHaveBeenCalledWith(skyCanvas, 0, 0, 1000, 700);
+    expect(ctx.moveTo.mock.calls.slice(0, 6)).toEqual(Array.from({ length: 6 }, (_, lane) => [100 + lane * 160, 140]));
     expect(ctx.fillText.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([
       'TIME', '39', 'SCORE', '230', 'STREAK', '10', 'MULT', '×4', 'SHIELDS', '0',
     ]));
@@ -77,17 +88,17 @@ describe('canvas rendering', () => {
     for (const move of ['left', 'right', 'stay'] as const) {
       ctx.moveTo.mockClear();
       renderer.render(drawing, { ...state, announcement: { ...announcement, move } }, size);
-      const arrowStart = ctx.moveTo.mock.lastCall!;
-      const center = (state.lane + 0.5) * 200;
-      if (move === 'stay') expect(arrowStart).toEqual([center, 360]);
-      else expect(arrowStart).toEqual([center + (move === 'left' ? -60 : 60), 420]);
+      const arrowStart = ctx.moveTo.mock.calls.find(call => call[1] === (move === 'stay' ? 352.5 : 420))!;
+      const center = 100 + (state.lane + 0.5) * 160;
+      if (move === 'stay') expect(arrowStart).toEqual([center, 352.5]);
+      else expect(arrowStart).toEqual([center + (move === 'left' ? -67.5 : 67.5), 420]);
       expect(ctx.fillRect.mock.lastCall![3]).toBe(0);
       expect(ctx.clip).toHaveBeenCalled();
     }
     const halfway = { ...state, tick: (announcement.startTick + announcement.commitTick) / 2,
       announcement: { ...announcement, vetoed: true } };
     renderer.render(drawing, halfway, size);
-    expect(ctx.fillRect.mock.lastCall![3]).toBe(60);
+    expect(ctx.fillRect.mock.lastCall![3]).toBe(67.5);
     expect(ctx.fillText).toHaveBeenCalledWith('VETOED', expect.any(Number), expect.any(Number));
   });
 
@@ -109,13 +120,39 @@ describe('canvas rendering', () => {
     renderer.render(drawing, later, size);
     expect(ctx.moveTo.mock.calls[6][1]).toBeGreaterThan(firstHazardY);
     strokes.length = 0;
-    renderer.render(drawing, { ...decoy, tick: decoy.announcement!.hazards[0].impactTick + 1 }, size);
-    expect(strokes).not.toContain('#ffbf57');
+    const expiredHazard = decoy.announcement!.hazards[0];
+    const expired = { ...decoy, tick: expiredHazard.impactTick + 1 };
+    const visible = observe(expired).approachingHazards;
+    expect(visible).not.toContainEqual(expect.objectContaining(expiredHazard));
+    renderer.render(drawing, expired, size);
+    const visibleDecoys = visible.filter(hazard => hazard.lane === decoy.announcement!.targetLane
+      && hazard.impactTick !== decoy.announcement!.commitTick);
+    expect(strokes.filter(style => style === '#ffbf57')).toHaveLength(visibleDecoys.length);
     strokes.length = 0;
     fills.length = 0;
     renderer.render(drawing, until(game(1), current => current.announcement !== null), size);
     expect(strokes).toContain('#ff5964');
     expect(fills).toContain('#ff5964');
+  });
+
+  it('pulses at the scheduled commit of an actually skipped announcement', () => {
+    const { ctx, drawing } = context();
+    const renderer = createRoundRenderer();
+    const size = { width: 1000, height: 700 };
+    let state = until(game(0), current => current.announcement !== null);
+    state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
+    state = until(state, current => current.falseAlarms === 1);
+    const skippedCommit = observe(state).nextCommitTick;
+    state = until(state, current => current.tick === skippedCommit - 1);
+    expect(state.beat).toBe(3);
+    expect(observe(state).previousCommitTick).toBe(skippedCommit);
+    const widths: number[] = [];
+    ctx.stroke.mockImplementation(() => { widths.push(ctx.lineWidth); });
+    renderer.render(drawing, state, size);
+    expect(widths).not.toContain(4);
+    widths.length = 0;
+    renderer.render(drawing, step(state, []), size);
+    expect(widths).toContain(4);
   });
 
   it('shows catch, false, crash and miss feedback for their durations, including a crash at zero shields', () => {
@@ -127,10 +164,10 @@ describe('canvas rendering', () => {
     state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
     state = until(state, current => current.caught === 1);
     renderer.render(drawing, state, size);
-    expect(ctx.fillText).toHaveBeenCalledWith('CATCH', expect.any(Number), expect.any(Number));
+    expect(ctx.fillText).toHaveBeenCalledWith('VETO', expect.any(Number), expect.any(Number));
     ctx.fillText.mockClear();
     renderer.render(drawing, { ...state, tick: state.tick + Math.ceil(700 / state.config.tickMs) }, size);
-    expect(ctx.fillText).not.toHaveBeenCalledWith('CATCH', expect.any(Number), expect.any(Number));
+    expect(ctx.fillText).not.toHaveBeenCalledWith('VETO', expect.any(Number), expect.any(Number));
 
     renderer.reset();
     state = until(game(0), current => current.announcement !== null);
@@ -138,7 +175,7 @@ describe('canvas rendering', () => {
     state = until(state, current => current.falseAlarms === 1);
     ctx.fillText.mockClear();
     renderer.render(drawing, state, size);
-    expect(ctx.fillText).toHaveBeenCalledWith('FALSE', expect.any(Number), expect.any(Number));
+    expect(ctx.fillText).toHaveBeenCalledWith('FALSE ALARM', expect.any(Number), expect.any(Number));
     state = until({ ...game(1), shields: 0 }, current => current.badMoves === 1);
     ctx.fillText.mockClear();
     renderer.render(drawing, state, size);
