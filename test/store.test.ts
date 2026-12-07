@@ -10,6 +10,39 @@ import { createStoredBoard } from '../src/store';
 const day = () => new Date(2026, 11, 8, 12);
 
 describe('persistent today board', () => {
+  it.fails('bounds stored candidates and write sizes after a long run', async () => {
+    const indexedDB = new IDBFactory();
+    const board = createStoredBoard({ indexedDB, now: day });
+    const put = IDBObjectStore.prototype.put;
+    let largestWrite = 0;
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      const record = args[0] as { entries: unknown[] };
+      largestWrite = Math.max(largestWrite, record.entries.length);
+      return put.apply(this, args);
+    });
+    try {
+      for (let score = 0; score < 1000; score++) board.add(score);
+      await board.whenIdle();
+      expect(board.topFive()).toEqual([999, 998, 997, 996, 995]);
+      expect(largestWrite).toBeLessThanOrEqual(7);
+    } finally { spy.mockRestore(); board.dispose(); }
+  });
+
+  it.fails('releases previous days from memory and rehydrates on return', async () => {
+    const indexedDB = new IDBFactory();
+    let date = day();
+    const board = createStoredBoard({ indexedDB, now: () => date });
+    board.add(10);
+    await board.whenIdle();
+    date = new Date(2026, 11, 9, 12);
+    board.add(20);
+    await board.whenIdle();
+    date = day();
+    expect(board.topFive()).toEqual([]);
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([10]);
+    board.dispose();
+  });
   it('amends the previous round by identity after an equal-score later round finishes', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });
