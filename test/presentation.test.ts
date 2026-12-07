@@ -240,25 +240,38 @@ describe('presentation v2', () => {
     expect(hazardY).toBe(0);
   });
 
-  it('distinguishes non-colliding target-lane hazards before and after the announced commit', () => {
+  it('draws non-colliding target-lane hazards exactly like impact hazards', () => {
     const spy = vi.spyOn(simulation, 'observe');
     const announcement: NonNullable<Observation['announcement']> = {
       beat: 3, move: 'left', targetLane: 1, startTick: 20, commitTick: 100, vetoed: false,
     };
     const { ctx, drawing } = context();
     const styles: string[] = [];
+    const fills: string[] = [];
     ctx.stroke.mockImplementation(() => { styles.push(ctx.strokeStyle); });
+    ctx.fill.mockImplementation(() => { fills.push(ctx.fillStyle); });
     const renderer = createRoundRenderer();
-    for (const impactTick of [80, 120]) {
+    for (const impactTick of [80, 100, 120]) {
       styles.length = 0;
+      fills.length = 0;
       spy.mockReturnValue(view({ announcement, approachingHazards: [{ lane: 1, beat: 2, spawnTick: 0, impactTick }] }));
       renderer.render(drawing, inaccessibleState, size);
-      expect(styles).toContain('#ffbf57');
+      expect(styles).toContain('#ff5964');
+      expect(fills).toContain('#ff5964');
+      expect(styles).not.toContain('#ffbf57');
     }
-    styles.length = 0;
-    spy.mockReturnValue(view({ announcement, approachingHazards: [{ lane: 1, beat: 3, spawnTick: 0, impactTick: 100 }] }));
-    renderer.render(drawing, inaccessibleState, size);
-    expect(styles).toContain('#ff5964');
+  });
+
+  it('can hide the HUD and stale banners without hiding the track', () => {
+    vi.spyOn(simulation, 'observe').mockReturnValue(view({ stallUntilTick: 100, recoveryUntilTick: 100, missFlashUntilTick: 100 }));
+    const { ctx, drawing } = context();
+    createRoundRenderer().render(drawing, inaccessibleState, size, { hud: false, banners: false, trackFraction: 0.72 });
+    const labels = ctx.fillText.mock.calls.map(call => call[0]);
+    for (const label of ['TIME', 'SCORE', 'STREAK', 'MULT', 'SHIELDS', 'CRASH', 'FALSE ALARM', 'MISS']) {
+      expect(labels).not.toContain(label);
+    }
+    expect(ctx.moveTo.mock.calls[0][0]).toBe(72);
+    expect(ctx.moveTo.mock.calls[5][0]).toBe(648);
   });
 
   it('shows catch, false alarm and crash effects and disables particles and shake for reduced motion', () => {

@@ -22,8 +22,8 @@ export function createBot(kind: BotKind, seed: number): Bot {
         pressTick = observation.tick + 1;
       } else if (kind !== 'never') {
         const hazards = observation.hazards[announcement.targetLane];
-        const bad = hazards.some(hazard => hazard.impactTick === announcement.commitTick);
-        const decoy = hazards.some(hazard => hazard.impactTick < announcement.commitTick);
+        const bad = hazards.some(hazard => hazard.beat === announcement.beat);
+        const decoy = hazards.some(hazard => hazard.beat === announcement.beat + 1 || hazard.beat === announcement.beat + 2);
         let falsePress = false;
         if (kind === 'jittery' && decoy && !bad) {
           let draw: number;

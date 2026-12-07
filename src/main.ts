@@ -5,7 +5,7 @@ import { createAbout } from './app/about';
 import { createAudio } from './audio';
 import { createBot } from './bots';
 import { createInput } from './input';
-import { createRoundRenderer, sizeCanvas } from './render';
+import { createRoundRenderer, sizeCanvas, type RenderOptions } from './render';
 import { defaultConfig } from './sim/config';
 import { createGame, observe, step } from './sim/game';
 import { createStoredBoard } from './store';
@@ -50,7 +50,7 @@ function resetDemo(time: number): void {
   demoRenderer.reset();
 }
 
-function drawReplay(time: number, target: CanvasRenderingContext2D, targetSize: { width: number; height: number }): void {
+function drawReplay(time: number, target: CanvasRenderingContext2D, targetSize: { width: number; height: number }, options?: RenderOptions): void {
   const replay = app.replay;
   if (!replay) return;
   const elapsed = Math.max(0, time - replayStart);
@@ -58,7 +58,7 @@ function drawReplay(time: number, target: CanvasRenderingContext2D, targetSize: 
   const index = Math.min(replay.frames.length - 1, Math.floor((elapsed % 3000) / 3000 * replay.frames.length));
   if (loop !== replayLoop) replayRenderer.reset();
   replayLoop = loop;
-  replayRenderer.render(target, replay.frames[index], targetSize);
+  replayRenderer.render(target, replay.frames[index], targetSize, options);
 }
 
 function render(time: number): void {
@@ -83,18 +83,19 @@ function render(time: number): void {
     resultStreak.textContent = `Best streak ${view.bestStreak}`;
   }
   if (phase === 'attract') {
-    board.textContent = app.board.topFive().join('  ·  ') || '—';
+    board.textContent = app.board.topFive().join('  ·  ') || 'No scores yet';
     replayLabel.hidden = !app.replay;
+    const options = { hud: false, trackFraction: size.width > 700 ? 0.72 : 1 };
     if (app.replay) {
-      drawReplay(time, context, size);
+      drawReplay(time, context, size, options);
     } else {
       if (time - demoStart >= defaultConfig.roundMs || time < demoStart) resetDemo(time);
       const target = Math.floor((time - demoStart) / defaultConfig.tickMs);
       while (demo.tick < target) demo = step(demo, demoBot(observe(demo)));
-      demoRenderer.render(context, demo, size);
+      demoRenderer.render(context, demo, size, options);
     }
   } else if (app.state) {
-    roundRenderer.render(context, app.state, size);
+    roundRenderer.render(context, app.state, size, { banners: phase !== 'result' });
     resultReplay.hidden = phase !== 'result' || !app.replay;
     if (phase === 'result' && app.replay) {
       const width = resultReplay.clientWidth;

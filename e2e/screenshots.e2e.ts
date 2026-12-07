@@ -15,7 +15,12 @@ function badAnnouncement(): NonNullable<ReturnType<typeof observe>['announcement
     const view = observe(state);
     const announcement = view.announcement;
     if (announcement && view.hazards[announcement.targetLane]
-      .some(hazard => hazard.impactTick === announcement.commitTick)) return announcement;
+      .some(hazard => hazard.impactTick === announcement.commitTick)) {
+      let middle = state;
+      const middleTick = Math.floor((announcement.startTick + announcement.commitTick) / 2);
+      while (middle.tick < middleTick) middle = step(middle, []);
+      if (observe(middle).approachingHazards.length >= 2) return announcement;
+    }
   }
   throw new Error('No bad announcement found between 15 and 25 seconds');
 }
@@ -72,6 +77,13 @@ for (const { width, height } of [{ width: 1280, height: 720 }, { width: 1920, he
       await page.goto('/');
       await expect(page.locator('#attract')).toBeVisible();
       await page.clock.runFor(1000);
+      await expect(page.locator('#board')).toHaveText('No scores yet');
+      const boardBox = await page.locator('.leaderboard').boundingBox();
+      expect(boardBox!.x).toBeGreaterThanOrEqual(width * 0.648);
+      const attractText = (await captureLog(page)).text.filter(entry => entry.canvas === 'game');
+      for (const label of ['TIME', 'SCORE', 'STREAK', 'MULT', 'SHIELDS']) {
+        expect(attractText.map(entry => entry.text)).not.toContain(label);
+      }
       await screenshot(page, 'attract', width, height);
 
       // Align the round start to the virtual animation frame grid after navigation.
@@ -92,8 +104,9 @@ for (const { width, height } of [{ width: 1280, height: 720 }, { width: 1920, he
       const frameTick = Math.floor((frameTime - roundStart) / defaultConfig.tickMs + 1e-9);
       expect(frameTick).toBeGreaterThanOrEqual(announcement.startTick);
       expect(frameTick).toBeLessThan(announcement.commitTick);
-      expect(drawn.filter(entry => entry.time === frameTime).map(entry => entry.text))
-        .toContain(announcement.move.toUpperCase());
+      const frameText = drawn.filter(entry => entry.time === frameTime).map(entry => entry.text);
+      expect(frameText).toContain(announcement.move.toUpperCase());
+      expect(frameText.filter(text => text === '!').length).toBeGreaterThanOrEqual(2);
       await expect(page.locator('#result')).toBeHidden();
       await screenshot(page, 'round', width, height);
 
@@ -118,6 +131,13 @@ for (const { width, height } of [{ width: 1280, height: 720 }, { width: 1920, he
       await expect(page.locator('#result-score')).toHaveText(String(expected.score));
       await expect(page.locator('#result-rank')).toHaveText(expected.rank!);
       await expect(page.locator('#result-replay')).toBeVisible();
+      const cardBox = await page.locator('.result-card').boundingBox();
+      const replayBox = await page.locator('#result-replay').boundingBox();
+      expect(cardBox!.y).toBeGreaterThan(75 * height / 700);
+      expect(replayBox!.y).toBeGreaterThan(75 * height / 700);
+      expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(replayBox!.x);
+      expect(await page.locator('#result').evaluate(element => getComputedStyle(element).backgroundColor))
+        .toBe('rgba(3, 14, 29, 0.72)');
 
       const catchFrame = replay!.commitTick - announcement.startTick + Math.ceil(120 / defaultConfig.tickMs);
       const replayMs = Math.ceil((catchFrame + 0.5) / replay!.frames.length * 3000);
@@ -126,7 +146,21 @@ for (const { width, height } of [{ width: 1280, height: 720 }, { width: 1920, he
       const replayText = (await captureLog(page)).text.filter(entry => entry.canvas === 'replay');
       const replayFrameTime = replayText.at(-1)!.time;
       expect(replayText.filter(entry => entry.time === replayFrameTime).map(entry => entry.text)).toContain('VETO');
+      const gameText = (await captureLog(page)).text.filter(entry => entry.canvas === 'game');
+      for (const label of ['CRASH', 'FALSE ALARM', 'MISS', 'VETO']) {
+        expect(gameText.map(entry => entry.text)).not.toContain(label);
+      }
       await screenshot(page, 'result', width, height);
     });
   });
 }
+
+test('places the board below the title on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('#board')).toHaveText('No scores yet');
+  const title = await page.locator('.attract-title').boundingBox();
+  const board = await page.locator('.leaderboard').boundingBox();
+  expect(board!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+  expect(board!.y + board!.height).toBeLessThan(844);
+});

@@ -5,6 +5,7 @@ import { createApp } from '../src/app';
 import { createFixedTickRound } from '../src/input';
 import { assertMasherBalance, mean, scores } from './balance-helpers';
 import { observedBad } from './generator-helpers';
+import { fixtureGame } from './sim-fixtures';
 
 function config(bad: number, decoy = 0): GameConfig {
   return { ...defaultConfig, badShare: { start: bad, end: bad }, decoyShare: { start: decoy, end: decoy } };
@@ -26,7 +27,7 @@ function playMove(state: GameState, veto: boolean): GameState {
 describe('independent review regressions', () => {
   it('review-1: accepts only presses in the announcement window', () => {
     for (const [pressTick, caught] of [[23, 0], [24, 1], [107, 1], [108, 0]]) {
-      let state = advance(createGame(1, config(1)), pressTick - 1);
+      let state = advance(fixtureGame(1, config(1)), pressTick - 1);
       state = step(state, [{ tick: pressTick, kind: 'veto' }]);
       state = advance(state, 108);
       expect(state.caught, `press at tick ${pressTick}`).toBe(caught);
@@ -41,36 +42,38 @@ describe('independent review regressions', () => {
   });
 
   it('review-2: counts correct decisions and uses the prior streak for catch multipliers', () => {
-    let bad = createGame(1, config(1));
+    let bad = fixtureGame(1, config(1));
     for (let i = 0; i < 3; i++) bad = playMove(bad, true);
     expect([bad.score, bad.streak, bad.bestStreak]).toEqual([300, 3, 3]);
     bad = playMove(bad, true);
     expect([bad.score, bad.streak]).toEqual([500, 4]);
 
-    let good = createGame(1, config(0));
+    let good = fixtureGame(1, config(0));
     for (let i = 0; i < 3; i++) good = playMove(good, false);
     expect([good.score, good.streak, good.bestStreak]).toEqual([30, 3, 3]);
 
-    let mixed = { ...createGame(1), moves: ['good', 'bad', 'good', 'bad', 'good', 'bad'] as GameState['moves'] };
+    let mixed = fixtureGame(1, config(0), [[], [1, 3], [1], [1, 3], [1], [1, 3], [1]]);
+    mixed = { ...mixed, moveBags: [['good', 'bad', 'good', 'bad', 'good', 'bad'], ...mixed.moveBags.slice(1)] };
     for (const veto of [false, true, false, true]) mixed = playMove(mixed, veto);
     expect([mixed.score, mixed.streak, mixed.bestStreak]).toEqual([320, 4, 4]);
     mixed = playMove(mixed, true);
     expect([mixed.falseAlarms, mixed.streak, mixed.bestStreak]).toEqual([1, 0, 4]);
-    let crashed = { ...createGame(1), moves: ['good', 'bad'] as GameState['moves'] };
+    let crashed = fixtureGame(1, config(0), [[], [1, 3], [1]]);
+    crashed = { ...crashed, moveBags: [['good', 'bad'], ...crashed.moveBags.slice(1)] };
     crashed = playMove(playMove(crashed, false), false);
     expect([crashed.badMoves, crashed.streak, crashed.bestStreak]).toEqual([1, 0, 1]);
   });
 
   it('review-3: recovery continues play and a long stall skips exactly one move', () => {
-    let crashed = playMove(createGame(3, config(1)), false);
+    let crashed = playMove(fixtureGame(3, config(1)), false);
     expect(crashed.tick).toBe(108);
     while (!crashed.announcement) crashed = step(crashed, []);
     expect(crashed.announcement?.beat).toBe(2);
     expect(crashed.tick).toBeLessThan(crashed.recoveryUntilTick);
-    crashed = playMove(crashed, true);
-    expect(crashed.caught).toBe(1);
+    crashed = playMove(crashed, false);
+    expect(crashed.lane).not.toBe(1);
 
-    let stalled = playMove(createGame(1, { ...config(0), stallMs: 3000 }), true);
+    let stalled = playMove(fixtureGame(1, { ...config(0), stallMs: 3000 }), true);
     expect(stalled.falseAlarms).toBe(1);
     while (!stalled.announcement) stalled = step(stalled, []);
     expect(stalled.announcement?.beat).toBe(3);
@@ -95,7 +98,7 @@ describe('independent review regressions', () => {
     for (const lead of [1, defaultConfig.tickMs]) {
       expect(() => createGame(1, { ...config(1), beatMs: { start: 900, end: 900 }, leadMs: { start: lead, end: lead } })).toThrow(RangeError);
     }
-    const state = advance(createGame(1, { ...config(1), beatMs: { start: 900, end: 900 }, leadMs: { start: 20, end: 20 } }), 106);
+    const state = advance(fixtureGame(1, { ...config(1), beatMs: { start: 900, end: 900 }, leadMs: { start: 20, end: 20 } }), 106);
     expect(observe(state).announcement?.commitTick).toBe(108);
     expect(playMove(state, true).caught).toBe(1);
   });
@@ -118,7 +121,7 @@ describe('independent review regressions', () => {
     expect(advance(createGame(1), 23).announcement).toBeNull();
     expect(advance(createGame(1), 24).announcement?.startTick).toBe(24);
     const settings = { ...config(1), beatMs: { start: 900.000000001, end: 900.000000001 } };
-    let state = advance(createGame(1, settings), 108);
+    let state = advance(fixtureGame(1, settings), 108);
     expect(state.announcement?.commitTick).toBe(109);
     expect(state.badMoves).toBe(0);
     state = step(state, []);
@@ -126,7 +129,7 @@ describe('independent review regressions', () => {
   });
 
   it('review-8: rejects per-seed losses hidden by means and checks the reported tuning', () => {
-    const settings = { ...defaultConfig, maxMultiplier: 1, goodPoints: 0, falseAlarmPoints: -1,
+    const settings = { ...defaultConfig, maxMultiplier: 1, goodPoints: 0, falseAlarmPoints: -50,
       badShare: { start: 0, end: 0.3 } };
     const careful = scores('careful', settings);
     const jittery = scores('jittery', settings);
@@ -153,7 +156,7 @@ describe('independent review regressions', () => {
     expect(mean(jittery)).toBeGreaterThan(mean(never));
     expect(mean(careful)).toBeGreaterThan(mean(masher));
     expect(mean(masher)).toBeLessThan(0.6 * mean(careful));
-    expect(careful.filter((score, seed) => score <= masher[seed])).toHaveLength(9);
+    expect(careful.filter((score, seed) => score <= masher[seed])).toHaveLength(11);
     expect(() => assertMasherBalance(careful, masher)).toThrow();
   }, 30000);
 
@@ -166,7 +169,7 @@ describe('independent review regressions', () => {
         const announcement = state.announcement;
         if (announcement && announcement.beat !== checked && announcement.commitTick < Math.ceil(state.config.roundMs / state.config.tickMs)) {
           checked = announcement.beat;
-          if (state.moves[announcement.beat - 1] === 'bad') {
+          if (announcement.hazards.some(hazard => hazard.lane === announcement.targetLane && hazard.beat === announcement.beat)) {
             badMovesChecked++;
             const actual = announcement.hazards.find(hazard => hazard.lane === announcement.targetLane && hazard.beat === announcement.beat);
             expect(actual).toBeDefined();
@@ -188,7 +191,7 @@ describe('independent review regressions', () => {
   }, 30000);
 
   it('review-9: the generator property detects a bad hazard hidden from observations', () => {
-    const state = advance(createGame(1, config(1)), 24);
+    const state = advance(fixtureGame(1, config(1)), 24);
     const view = observe(state);
     expect(observedBad(state, view)).toBe(true);
     const corrupted = { ...view, hazards: view.hazards.map(lane => lane.filter(hazard => hazard.beat !== view.announcement?.beat)) };

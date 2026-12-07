@@ -1,5 +1,5 @@
 import { defaultConfig, type GameConfig, ramp } from './config';
-import { createMoveBag, generateAnnouncement, nextCommitMs, type Announcement, type Hazard, type Move, type MoveKind } from './generator';
+import { createField, createMoveBag, generateAnnouncement, nextCommitMs, type Announcement, type Hazard, type Move, type MoveKind } from './generator';
 
 export interface Input {
   tick: number;
@@ -16,6 +16,8 @@ export interface GameState {
   beat: number;
   nextCommitMs: number;
   moves: MoveKind[];
+  moveBags: MoveKind[][];
+  field: Hazard[][];
   announcement: Announcement | null;
   skipNext: boolean;
   stallUntilTick: number;
@@ -94,7 +96,7 @@ export function createGame(seed: number, config: GameConfig = defaultConfig): Ga
   const bag = createMoveBag(seed >>> 0, copy);
   return {
     config: copy, tick: 0, seed: bag.seed, lane: Math.floor(config.lanes / 2), beat: 1,
-    nextCommitMs: config.beatMs.start, moves: bag.moves, announcement: null, skipNext: false,
+    nextCommitMs: config.beatMs.start, moves: bag.moves, moveBags: bag.bags, field: createField(seed >>> 0, copy), announcement: null, skipNext: false,
     stallUntilTick: 0, recoveryUntilTick: 0, missFlashUntilTick: 0,
     score: 0, shields: config.initialShields, streak: 0, bestStreak: 0,
     caught: 0, badMoves: 0, falseAlarms: 0, finished: false, rank: null,
@@ -116,6 +118,11 @@ function rank(state: GameState): Rank {
   return 'Rookie';
 }
 
+function crash(state: GameState): GameState {
+  return { ...state, shields: Math.max(0, state.shields - 1), streak: 0,
+    recoveryUntilTick: state.tick + toTick(state.config.recoveryMs, state.config.tickMs) };
+}
+
 function resolve(state: GameState, announcement: Announcement): GameState {
   const { config, tick } = state;
   const bad = announcement.hazards.some(hazard => hazard.lane === announcement.targetLane && hazard.beat === announcement.beat);
@@ -128,9 +135,9 @@ function resolve(state: GameState, announcement: Announcement): GameState {
   } else if (announcement.vetoed) {
     state = { ...state, falseAlarms: state.falseAlarms + 1, streak: 0, score: state.score + config.falseAlarmPoints,
       skipNext: true, stallUntilTick: tick + toTick(config.stallMs, config.tickMs) };
+    if (announcement.hazards.some(hazard => hazard.lane === state.lane)) state = crash(state);
   } else if (bad) {
-    state = { ...state, lane: announcement.targetLane, shields: Math.max(0, state.shields - 1), streak: 0,
-      recoveryUntilTick: tick + toTick(config.recoveryMs, config.tickMs) };
+    state = crash({ ...state, lane: announcement.targetLane });
   } else {
     const streak = state.streak + 1;
     state = { ...state, lane: announcement.targetLane, score: state.score + config.goodPoints,
@@ -157,10 +164,15 @@ export function step(previous: GameState, inputs: readonly Input[]): GameState {
     const announceTick = toTick(state.nextCommitMs - leadMs, config.tickMs);
     if (tick < announceTick) break;
     if (state.skipNext) {
+      if (tick < commitTick) break;
+      if (state.field[state.beat]?.some(hazard => hazard.lane === state.lane)) state = crash(state);
       state = advanceBeat({ ...state, skipNext: false });
     } else {
-      const generated = generateAnnouncement(state.seed, config, state.lane, state.beat, announceTick, commitTick, state.moves[state.beat - 1]);
-      state = { ...state, seed: generated.seed, announcement: generated.announcement };
+      const phase = Math.min(3, Math.floor(state.nextCommitMs / config.roundMs * 4));
+      const generated = generateAnnouncement(state.seed, config, state.lane, state.beat, announceTick, commitTick,
+        state.moveBags[phase][0], state.field);
+      const moveBags = generated.consumed ? state.moveBags.map((bag, index) => index === phase ? bag.slice(1) : bag) : state.moveBags;
+      state = { ...state, seed: generated.seed, announcement: generated.announcement, moveBags };
     }
   }
   if (inputs.some(input => input.tick === tick && input.kind === 'veto')) {
@@ -190,30 +202,14 @@ function scheduledTick(config: GameConfig, beat: number): number {
   return schedule.commits[beat];
 }
 
-/**
- * Future announcements are projected with no additional inputs, using the current
- * veto and skip state. A later input can change their lanes or remove them; the
- * already-open announcement is authoritative. Each hazard enters three scheduled
- * beats before its announcement's commit (or at tick 0 for the first three).
- * Decoys retain their earlier impact tick, so their travel time is shorter.
- */
 function approachingHazards(state: GameState): (Hazard & { spawnTick: number })[] {
+  if (state.finished) return [];
   const hazards: (Hazard & { spawnTick: number })[] = [];
-  const lastBeat = state.beat + 2;
-  let projected = state;
-  while (!projected.finished && projected.beat <= lastBeat) {
-    const announcement = projected.announcement;
-    if (announcement) {
-      const spawnTick = scheduledTick(state.config, announcement.beat - 3);
-      for (const hazard of announcement.hazards) {
-        if (spawnTick <= state.tick && hazard.impactTick >= state.tick) hazards.push({ ...hazard, spawnTick });
-      }
+  for (let beat = Math.max(1, state.beat - 1); beat <= state.beat + 2; beat++) {
+    const spawnTick = scheduledTick(state.config, beat - 3);
+    for (const hazard of state.field[beat] ?? []) {
+      if (spawnTick <= state.tick && hazard.impactTick >= state.tick) hazards.push({ ...hazard, spawnTick });
     }
-    const lead = projected.beat === 1 ? projected.config.leadMs.start
-      : ramp(projected.config.leadMs, projected.nextCommitMs, projected.config.roundMs);
-    const eventTick = announcement ? announcement.commitTick : toTick(projected.nextCommitMs - lead, projected.config.tickMs);
-    const tick = Math.max(projected.tick + 1, eventTick);
-    projected = step({ ...projected, tick: tick - 1 }, []);
   }
   return hazards;
 }
@@ -221,6 +217,7 @@ function approachingHazards(state: GameState): (Hazard & { spawnTick: number })[
 export function observe(state: GameState): Observation {
   const announcement = state.announcement;
   const config = state.config;
+  const approaching = approachingHazards(state);
   return {
     tick: state.tick, tickMs: config.tickMs, roundTicks: toTick(config.roundMs, config.tickMs),
     config: { ...config, beatMs: { ...config.beatMs }, leadMs: { ...config.leadMs },
@@ -234,7 +231,7 @@ export function observe(state: GameState): Observation {
     announcement: announcement && { beat: announcement.beat, move: announcement.move, targetLane: announcement.targetLane,
       startTick: announcement.startTick, commitTick: announcement.commitTick, vetoed: announcement.vetoed },
     hazards: Array.from({ length: config.lanes }, (_, lane) =>
-      (announcement?.hazards ?? []).filter(hazard => hazard.lane === lane && hazard.impactTick >= state.tick).map(hazard => ({ ...hazard }))),
-    approachingHazards: approachingHazards(state),
+      approaching.filter(hazard => hazard.lane === lane).map(({ lane: hazardLane, beat, impactTick }) => ({ lane: hazardLane, beat, impactTick }))),
+    approachingHazards: approaching,
   };
 }

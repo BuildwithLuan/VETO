@@ -183,16 +183,13 @@ function drawHazards(ctx: CanvasRenderingContext2D, view: Observation, width: nu
       const y = top + (shipY - top) * progress;
       const pulse = !reduced && hazard.lane === announcement?.targetLane ? 1 + 0.12 * Math.sin(view.tick * view.tickMs / 80) : 1;
       const radius = Math.min(laneWidth * 0.3, 42) * pulse;
-      const decoy = announcement !== null && hazard.lane === announcement.targetLane && hazard.impactTick !== announcement.commitTick;
       polygon(ctx, [[x, y - radius], [x + radius, y + radius * 0.8], [x - radius, y + radius * 0.8]]);
       ctx.lineWidth = 5;
-      ctx.strokeStyle = decoy ? colors.amber : colors.red;
-      if (!decoy) {
-        ctx.fillStyle = colors.red;
-        ctx.fill();
-      }
+      ctx.strokeStyle = colors.red;
+      ctx.fillStyle = colors.red;
+      ctx.fill();
       ctx.stroke();
-      text(ctx, '!', x, y + radius * 0.25, radius * 0.9, decoy ? colors.amber : colors.background);
+      text(ctx, '!', x, y + radius * 0.25, radius * 0.9, colors.background);
   }
 }
 
@@ -246,8 +243,14 @@ function drawAnnouncement(ctx: CanvasRenderingContext2D, view: Observation, widt
   text(ctx, announcement.vetoed ? 'VETOED' : announcement.move.toUpperCase(), x, y - size * 0.78, Math.min(42, laneWidth * 0.26));
 }
 
+export interface RenderOptions {
+  hud?: boolean;
+  banners?: boolean;
+  trackFraction?: number;
+}
+
 export interface RoundRenderer {
-  render(ctx: CanvasRenderingContext2D, state: GameState, size: CanvasSize): void;
+  render(ctx: CanvasRenderingContext2D, state: GameState, size: CanvasSize, options?: RenderOptions): void;
   reset(): void;
 }
 
@@ -270,7 +273,7 @@ export function createRoundRenderer(): RoundRenderer {
       previous = null;
       catchTick = crashTick = trailTick = beatTick = -Infinity;
     },
-    render(ctx, state, size) {
+    render(ctx, state, size, options = {}) {
       const view = observe(state);
       if (previous && (view.tick < previous.tick || view.caught < previous.caught)) {
         this.reset();
@@ -299,6 +302,7 @@ export function createRoundRenderer(): RoundRenderer {
       const portrait = size.height > size.width;
       const height = portrait ? 1000 : 700;
       const width = portrait ? 600 : size.width * height / size.height;
+      const trackWidth = width * (options.trackFraction ?? 1);
       const scale = Math.min(size.width / width, size.height / height);
       const x = (size.width - width * scale) / 2;
       const y = (size.height - height * scale) / 2;
@@ -318,19 +322,19 @@ export function createRoundRenderer(): RoundRenderer {
         const shake = 6 / scale * (1 - crashAge / 250);
         ctx.translate(Math.sin(crashAge * 0.11) * shake, Math.cos(crashAge * 0.13) * shake);
       }
-      drawTrack(ctx, view, width, height, pulse, reduced);
-      drawHazards(ctx, view, width, height, reduced);
+      drawTrack(ctx, view, trackWidth, height, pulse, reduced);
+      drawHazards(ctx, view, trackWidth, height, reduced);
       const wobble = !reduced && view.tick < view.stallUntilTick ? Math.sin(view.tick * view.tickMs / 45) * 7 : 0;
-      drawShip(ctx, view, width, height, wobble, reduced ? 0 : 1 - clamp(trailAge / 300));
-      drawAnnouncement(ctx, view, width, height);
+      drawShip(ctx, view, trackWidth, height, wobble, reduced ? 0 : 1 - clamp(trailAge / 300));
+      drawAnnouncement(ctx, view, trackWidth, height);
       ctx.restore();
       if (crash) {
         ctx.fillStyle = `rgba(255, 40, 55, ${0.22 * (1 - crashAge / 250)})`;
         ctx.fillRect(0, 0, width, height);
       }
-      drawHud(ctx, view, width, view.tick < view.recoveryUntilTick);
-      if (catchAge >= 0 && catchAge < 700) {
-        const { left, laneWidth, shipY } = track(width, height, view.hazards.length);
+      if (options.hud !== false) drawHud(ctx, view, width, view.tick < view.recoveryUntilTick);
+      if (options.banners !== false && catchAge >= 0 && catchAge < 700) {
+        const { left, laneWidth, shipY } = track(trackWidth, height, view.hazards.length);
         const cx = left + (catchLane + 0.5) * laneWidth;
         text(ctx, 'VETO', cx, shipY - 50, Math.min(56, laneWidth * 0.38), colors.blue);
         text(ctx, `×${catchMultiplier}`, cx, shipY - 92, 28, colors.white);
@@ -345,9 +349,11 @@ export function createRoundRenderer(): RoundRenderer {
           }
         }
       }
-      if (view.tick < view.stallUntilTick) text(ctx, 'FALSE ALARM', width / 2, height * 0.14, 30, colors.amber);
-      if (view.tick < view.recoveryUntilTick) text(ctx, 'CRASH', width / 2, height * 0.18, 24, colors.red);
-      if (view.tick < view.missFlashUntilTick) text(ctx, 'MISS', width / 2, height * 0.14, 22, colors.muted);
+      if (options.banners !== false) {
+        if (view.tick < view.stallUntilTick) text(ctx, 'FALSE ALARM', width / 2, height * 0.14, 30, colors.amber);
+        if (view.tick < view.recoveryUntilTick) text(ctx, 'CRASH', width / 2, height * 0.18, 24, colors.red);
+        if (view.tick < view.missFlashUntilTick) text(ctx, 'MISS', width / 2, height * 0.14, 22, colors.muted);
+      }
       ctx.restore();
     },
   };

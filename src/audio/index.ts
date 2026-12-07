@@ -156,10 +156,11 @@ export function createAudio(options: AudioOptions = {}): GameAudio {
       if (current.tick < previous.tick) return;
       if (current.announcement && current.announcement.beat !== previous.announcement?.beat) play('announce');
       const catches = Math.max(0, current.caught - previous.caught);
-      const crashes = Math.max(0, current.badMoves - previous.badMoves - catches);
+      const crashed = current.recoveryUntilTick > previous.recoveryUntilTick
+        || current.badMoves - previous.badMoves > catches;
       if (catches) play('catch');
       if (current.falseAlarms > previous.falseAlarms) play('falseAlarm');
-      if (crashes) play('crash');
+      if (crashed) play('crash');
     },
     dispose() {
       if (disposed) return;

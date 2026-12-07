@@ -139,6 +139,20 @@ describe('audio', () => {
     audio.dispose();
   });
 
+  it('plays a crash when an escape is vetoed or a skipped beat collides at zero shields', () => {
+    const context = new FakeContext();
+    const audio = createAudio({ keyboardTarget: new EventTarget(), createContext: () => context.asAudioContext() });
+    audio.unlock();
+    const before = { ...createGame(1), shields: 0, tick: 100 };
+    const after = { ...before, tick: 101, falseAlarms: 1, recoveryUntilTick: 221 };
+    audio.update(before, after);
+    expect(context.oscillators.map(oscillator => oscillator.type)).toEqual(['sawtooth', 'triangle']);
+    const skipped = { ...after, tick: 200, recoveryUntilTick: 320 };
+    audio.update(after, skipped);
+    expect(context.oscillators.map(oscillator => oscillator.type)).toEqual(['sawtooth', 'triangle', 'triangle']);
+    audio.dispose();
+  });
+
   it('detects real simulation outcomes only at resolution', () => {
     function run(bad: boolean, veto: boolean) {
       const context = new FakeContext();

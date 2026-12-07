@@ -33,6 +33,11 @@ function game(bad: number, decoy = 0): GameState {
   return createGame(1, { ...defaultConfig, badShare: { start: bad, end: bad }, decoyShare: { start: decoy, end: decoy } });
 }
 
+function announcementIsBad(state: GameState): boolean {
+  const announcement = state.announcement;
+  return !!announcement && announcement.hazards.some(hazard => hazard.lane === announcement.targetLane);
+}
+
 describe('canvas rendering', () => {
   it('sizes CSS and high-DPI backing pixels without resetting an unchanged canvas', () => {
     const { canvas } = context();
@@ -105,56 +110,46 @@ describe('canvas rendering', () => {
     expect(ctx.fillText).toHaveBeenCalledWith('VETOED', expect.any(Number), expect.any(Number));
   });
 
-  it('draws only observed hazards, with amber outlines for cleared-before-commit decoys', () => {
+  it('draws observed hazards in red as they approach', () => {
     const { ctx, drawing } = context();
     const renderer = createRoundRenderer();
-    const decoy = until(game(0, 1), current => current.announcement !== null);
+    const state = until(game(0, 1), current => observe(current).approachingHazards.length > 0);
     const size = { width: 1000, height: 700 };
     const strokes: string[] = [];
     const fills: string[] = [];
     ctx.stroke.mockImplementation(() => { strokes.push(ctx.strokeStyle); });
     ctx.fill.mockImplementation(() => { fills.push(ctx.fillStyle); });
-    renderer.render(drawing, decoy, size);
-    expect(strokes).toContain('#ffbf57');
-    expect(fills).not.toContain('#ffbf57');
-    const firstHazardY = ctx.moveTo.mock.calls[6][1];
-    ctx.moveTo.mockClear();
-    const later = { ...decoy, tick: decoy.tick + 5 };
-    renderer.render(drawing, later, size);
-    expect(ctx.moveTo.mock.calls[6][1]).toBeGreaterThan(firstHazardY);
-    strokes.length = 0;
-    const expiredHazard = decoy.announcement!.hazards[0];
-    const expired = { ...decoy, tick: expiredHazard.impactTick + 1 };
-    const visible = observe(expired).approachingHazards;
-    expect(visible).not.toContainEqual(expect.objectContaining(expiredHazard));
-    renderer.render(drawing, expired, size);
-    const visibleDecoys = visible.filter(hazard => hazard.lane === decoy.announcement!.targetLane
-      && hazard.impactTick !== decoy.announcement!.commitTick);
-    expect(strokes.filter(style => style === '#ffbf57')).toHaveLength(visibleDecoys.length);
-    strokes.length = 0;
-    fills.length = 0;
-    renderer.render(drawing, until(game(1), current => current.announcement !== null), size);
+    renderer.render(drawing, state, size);
     expect(strokes).toContain('#ff5964');
     expect(fills).toContain('#ff5964');
+    expect(strokes).not.toContain('#ffbf57');
+    const firstHazardY = ctx.moveTo.mock.calls[6][1];
+    ctx.moveTo.mockClear();
+    const later = { ...state, tick: state.tick + 5 };
+    renderer.render(drawing, later, size);
+    expect(ctx.moveTo.mock.calls[6][1]).toBeGreaterThan(firstHazardY);
   });
 
   it('pulses at the scheduled commit of an actually skipped announcement', () => {
     const { ctx, drawing } = context();
     const renderer = createRoundRenderer();
     const size = { width: 1000, height: 700 };
-    let state = until(game(0), current => current.announcement !== null);
+    let state = until(game(0), current => current.announcement !== null && !announcementIsBad(current));
     state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
     state = until(state, current => current.falseAlarms === 1);
     const skippedCommit = observe(state).nextCommitTick;
     state = until(state, current => current.tick === skippedCommit - 1);
-    expect(state.beat).toBe(3);
-    expect(observe(state).previousCommitTick).toBe(skippedCommit);
+    const skippedBeat = state.beat;
+    expect(observe(state).previousCommitTick).toBeLessThan(skippedCommit);
     const widths: number[] = [];
     ctx.stroke.mockImplementation(() => { widths.push(ctx.lineWidth); });
     renderer.render(drawing, state, size);
     expect(widths).not.toContain(4);
     widths.length = 0;
-    renderer.render(drawing, step(state, []), size);
+    const afterSkip = step(state, []);
+    expect(afterSkip.beat).toBe(skippedBeat + 1);
+    expect(observe(afterSkip).previousCommitTick).toBe(skippedCommit);
+    renderer.render(drawing, afterSkip, size);
     expect(widths).toContain(4);
   });
 
@@ -162,7 +157,7 @@ describe('canvas rendering', () => {
     const { ctx, drawing } = context();
     const renderer = createRoundRenderer();
     const size = { width: 1000, height: 700 };
-    let state = until(game(1), current => current.announcement !== null);
+    let state = until(game(1), announcementIsBad);
     renderer.render(drawing, state, size);
     state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
     state = until(state, current => current.caught === 1);

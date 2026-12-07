@@ -5,13 +5,14 @@ main, canvas { display: block; width: 100%; height: 100%; }
 canvas { touch-action: none; }
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; text-align: center; }
 .overlay[hidden] { display: none; }
-#attract { background: rgba(3, 14, 29, .66); }
+#attract { background: rgba(3, 14, 29, .66); grid-template-columns: 72% 28%; }
 .attract-title h1 { font-size: clamp(5rem, 13vw, 11rem); letter-spacing: .08em; line-height: 1; text-shadow: 0 0 48px rgba(90, 200, 250, .55); }
 .attract-title p { font-size: clamp(1.3rem, 2.4vw, 2.2rem); }
 .attract-title .prompt { margin-top: 2rem; animation: pulse 2s ease-in-out infinite; }
-.leaderboard { position: absolute; right: 4vw; top: 16%; width: 18vw; text-align: center; padding: 1.25rem; border-top: 2px solid #5ac8fa; background: rgba(7, 21, 37, .7); }
+.leaderboard { width: 90%; text-align: center; padding: 1.25rem; border-top: 2px solid #5ac8fa; background: rgba(7, 21, 37, .7); }
 .leaderboard p { line-height: 1.6; overflow-wrap: anywhere; }
 .replay-label { position: absolute; bottom: 3rem; left: 2rem; color: #a8c3d4; text-transform: uppercase; letter-spacing: .08em; font-size: .9rem; }
+#result { background: rgba(3, 14, 29, .72); padding-top: 100px; }
 .result-layout { display: flex; align-items: center; justify-content: center; gap: 2vw; width: min(94vw, 1500px); }
 .result-card { flex: 1 1 55%; }
 .result-card h1 { font-size: clamp(3rem, 7vw, 7rem); }
@@ -29,4 +30,4 @@ p { margin: .75rem 0; font-size: clamp(1rem, 2.5vw, 1.4rem); }
 .help { position: absolute; right: 1rem; bottom: .75rem; color: #fff; font-size: .85rem; pointer-events: none; }
 @keyframes pulse { 50% { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .attract-title .prompt { animation: none; } }
-@media (max-width: 700px) { .leaderboard { top: 2%; right: 2%; width: 30%; padding: .5rem; } .leaderboard p { font-size: .8rem; } .result-layout { flex-direction: column; } #result-details { white-space: normal; } .result-replay { width: 55%; } }
+@media (max-width: 700px) { #attract { grid-template-columns: 1fr; align-content: center; gap: 1rem; } .leaderboard { width: min(90%, 20rem); padding: .5rem; } .leaderboard p { font-size: .8rem; } .result-layout { flex-direction: column; } #result-details { white-space: normal; } .result-replay { width: 55%; } }

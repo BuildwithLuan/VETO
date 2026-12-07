@@ -1,14 +1,48 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { createBot, createGame, observe, step, type BotKind, type Input } from '../src';
+import { createBot, createGame, defaultConfig, observe, step, type BotKind, type Input } from '../src';
 
 describe('hazard field', () => {
-  it.fails('a hazard, once shown in observe().approachingHazards, is present at its impact unchanged', () => {
-    fc.assert(fc.property(
+  it('is deterministic and always leaves a neighbouring escape from every hazard', () => {
+    fc.assert(fc.property(fc.integer(), seed => {
+      const state = createGame(seed);
+      expect(state.field).toEqual(createGame(seed).field);
+      for (const hazards of state.field) {
+        expect(hazards.length).toBeLessThanOrEqual(state.config.lanes - 2);
+        for (const hazard of hazards) {
+          expect([hazard.lane - 1, hazard.lane + 1].some(lane => lane >= 0 && lane < state.config.lanes
+            && !hazards.some(other => other.lane === lane))).toBe(true);
+        }
+      }
+    }), { seed: 2026, numRuns: 100 });
+  });
+
+  it('keeps the same visible field for identical seeds with different inputs', () => {
+    fc.assert(fc.property(fc.integer(), seed => {
+      let quiet = createGame(seed);
+      let active = createGame(seed);
+      while (!quiet.finished) {
+        expect(observe(active).approachingHazards).toEqual(observe(quiet).approachingHazards);
+        quiet = step(quiet, []);
+        active = step(active, [{ tick: active.tick + 1, kind: 'veto' }]);
+      }
+      expect(active.field).toEqual(quiet.field);
+    }), { seed: 2028, numRuns: 20 });
+  }, 30000);
+
+  it('respects the minimum safe lanes in narrow tracks', () => {
+    for (const lanes of [2, 3]) {
+      for (let seed = 0; seed < 20; seed++) {
+        const state = createGame(seed, { ...defaultConfig, lanes });
+        expect(state.field.every(hazards => hazards.length <= lanes - 2)).toBe(true);
+      }
+    }
+  });
+  it('a hazard, once shown in observe().approachingHazards, is present at its impact unchanged', () => {
+    for (const kind of ['never', 'masher', 'careful', 'jittery', 'random'] as const satisfies readonly (BotKind | 'random')[]) fc.assert(fc.property(
       fc.integer(),
       fc.array(fc.integer({ min: 1, max: 4800 }), { maxLength: 100 }),
-      fc.constantFrom<BotKind | 'random'>('never', 'masher', 'careful', 'jittery', 'random'),
-      (seed, ticks, kind) => {
+      (seed, ticks) => {
         let state = createGame(seed);
         const bot = kind === 'random' ? null : createBot(kind, seed ^ 0x9e3779b9);
         const randomTicks = new Set(ticks);

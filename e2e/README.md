@@ -24,7 +24,7 @@ to the gitignored `e2e/screenshots/`: `attract-`, `round-`, and `result-` for
 both `1280x720` and `1920x1080`. Existing files with those names are overwritten.
 
 The test fixes the UTC clock and round seed, finds a bad mid-round announcement
-using no-input simulation, and vetoes it with the keyboard. It checks the drawn
-announcement, result counters and score against the simulation, a visible best
-catch replay with catch feedback, and PNG dimensions. It uses a fresh browser
-context per resolution; no existing scores are required.
+with at least two visible hazards using no-input simulation, and vetoes it with
+the keyboard. It checks the announcement, hazard count, layout, result counters
+and score against the simulation, a visible best catch replay with catch feedback,
+and PNG dimensions. Each resolution uses a fresh browser context with an empty board.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createGame, defaultConfig, step, type GameConfig, type GameState } from '../src';
+import { defaultConfig, step, type GameConfig, type GameState } from '../src';
+import { fixtureGame as createGame } from './sim-fixtures';
 
 function config(bad: number, decoy = 0): GameConfig {
   return { ...defaultConfig, tickMs: 10, roundMs: 4000,
@@ -92,7 +93,9 @@ describe('spec clarifications', () => {
     let state = until(createGame(1, config(0)), current => current.beat === 4);
     expect(state.streak).toBe(3);
     expect(state.bestStreak).toBe(3);
-    state = { ...state, moves: state.moves.map((kind, index) => index === 3 ? 'bad' : kind) };
+    const impactTick = Math.ceil(state.nextCommitMs / state.config.tickMs);
+    state = { ...state, field: state.field.map((hazards, beat) => beat === 4 ? [{ lane: state.lane - 1, beat, impactTick }] : hazards),
+      moveBags: state.moveBags.map((bag, phase) => phase === 0 ? ['bad', ...bag] : bag) };
     state = until(state, current => current.announcement !== null);
     state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
     state = until(state, current => current.caught === 1);
@@ -163,26 +166,13 @@ describe('spec clarifications', () => {
     expect(() => createGame(1, config(0.8, 0.8))).not.toThrow();
   });
 
-  it('uses exact shuffled bad and per-good decoy quotas in each time phase', () => {
+  it('builds exact shuffled requested bad and per-good decoy quotas in each time phase', () => {
     for (let seed = 0; seed < 10; seed++) {
-      const phases = Array.from({ length: 4 }, () => ({ count: 0, bad: 0, decoy: 0 }));
-      let state = createGame(seed, config(0.25, 0.5));
-      let lastBeat = 0;
-      while (!state.finished) {
-        const announcement = state.announcement;
-        if (announcement && announcement.commitTick < Math.ceil(state.config.roundMs / state.config.tickMs)
-          && announcement.beat !== lastBeat) {
-          lastBeat = announcement.beat;
-          const phase = phases[Math.floor(state.nextCommitMs / 1000)];
-          phase.count++;
-          phase.bad += Number(announcement.hazards.some(hazard => hazard.beat === announcement.beat));
-          phase.decoy += Number(announcement.hazards.some(hazard => hazard.beat < announcement.beat));
-        }
-        state = step(state, []);
-      }
-      for (const phase of phases) {
-        expect(phase.bad).toBe(Math.round(phase.count * 0.25));
-        expect(phase.decoy).toBe(Math.round((phase.count - phase.bad) * 0.5));
+      const state = createGame(seed, config(0.25, 0.5));
+      for (const bag of state.moveBags) {
+        const bad = bag.filter(kind => kind === 'bad').length;
+        expect(bad).toBe(Math.round(bag.length * 0.25));
+        expect(bag.filter(kind => kind === 'decoy')).toHaveLength(Math.round((bag.length - bad) * 0.5));
       }
     }
   });
