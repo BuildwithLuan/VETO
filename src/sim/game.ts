@@ -62,6 +62,15 @@ export function createGame(seed: number, config: GameConfig = defaultConfig): Ga
     || config.decoyShare.start < 0 || config.decoyShare.end < 0 || config.decoyShare.start > 1 || config.decoyShare.end > 1) {
     throw new RangeError('Invalid game configuration');
   }
+  let previousCommitTick = 0;
+  for (let ms = config.beatMs.start, beat = 1; toTick(ms, config.tickMs) < toTick(config.roundMs, config.tickMs);
+    ms = nextCommitMs(ms, config), beat++) {
+    const commitTick = toTick(ms, config.tickMs);
+    const lead = beat === 1 ? config.leadMs.start : ramp(config.leadMs, ms, config.roundMs);
+    const startTick = Math.max(1, previousCommitTick, toTick(ms - lead, config.tickMs));
+    if (startTick + 1 >= commitTick) throw new RangeError('Announcement window is too short');
+    previousCommitTick = commitTick;
+  }
   const copy = { ...config, beatMs: { ...config.beatMs }, leadMs: { ...config.leadMs },
     badShare: { ...config.badShare }, decoyShare: { ...config.decoyShare }, rankThresholds: { ...config.rankThresholds } };
   const bag = createMoveBag(seed >>> 0, copy);

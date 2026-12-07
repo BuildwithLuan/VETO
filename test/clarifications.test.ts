@@ -52,7 +52,8 @@ describe('spec clarifications', () => {
 
   it('executes a move with an empty quantized window without accepting a veto', () => {
     const settings = { ...config(1), leadMs: { start: 1, end: 1 } };
-    let state = until(createGame(1, settings), current => current.tick === 9);
+    const initial = createGame(1, config(1));
+    let state = until({ ...initial, config: settings }, current => current.tick === 9);
     state = step(state, [{ tick: 10, kind: 'veto' }]);
     expect(state.badMoves).toBe(1);
     expect(state.caught).toBe(0);
