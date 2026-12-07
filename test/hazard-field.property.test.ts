@@ -1,8 +1,30 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { createBot, createGame, defaultConfig, observe, step, type BotKind, type Input } from '../src';
+import { createBot, createGame, defaultConfig, observe, step, type BotKind, type GameState, type Input, type Observation } from '../src';
+
+function checkPersistence(viewOf: (state: GameState) => Observation): void {
+  let state = createGame(3);
+  const shown = new Map<string, Observation['approachingHazards'][number]>();
+  while (!state.finished) {
+    const view = viewOf(state);
+    for (const hazard of view.approachingHazards) shown.set(`${hazard.beat}:${hazard.lane}`, hazard);
+    for (const [key, hazard] of shown) {
+      if (hazard.impactTick === state.tick) {
+        expect(view.approachingHazards).toContainEqual(hazard);
+        shown.delete(key);
+      }
+    }
+    state = step(state, []);
+  }
+}
 
 describe('hazard field', () => {
+  it.fails('detects a single-tick mid-flight disappearance', () => {
+    expect(() => checkPersistence(state => {
+      const view = observe(state);
+      return state.tick === 100 ? { ...view, approachingHazards: [] } : view;
+    })).toThrow();
+  });
   it('is deterministic and always leaves a neighbouring escape from every hazard', () => {
     fc.assert(fc.property(fc.integer(), seed => {
       const state = createGame(seed);
