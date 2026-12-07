@@ -68,3 +68,18 @@ Online leaderboards, accounts, multiplayer, GRID data, AI in the product (the au
 - Replay test: 50 random seeds × random inputs → identical state on replay.
 - Fixed-tick test: same inputs delivered via 60 Hz vs 144 Hz frame sequences → same score.
 - Playwright: attract → round → result → attract with keyboard only; offline reload works; 20-round soak.
+
+## 9. Clarifications v1.1 (from independent spec review)
+
+1. First commit happens at `beatMs(0)` after round start; the first announcement at `beatMs(0) − leadMs(0)`.
+2. Announcement window is `[commit − lead, commit)` in ticks. A press on the commit tick belongs to the next window (if open) or is a miss. Commit is resolved before inputs of the same tick.
+3. Times are computed in ms as floats from elapsed time, then quantized to ticks with `ceil`. `beatMs`/`leadMs` are sampled at commit time.
+4. False alarm: the next announcement is skipped entirely (not executed, no score, presses in its would-be window only flash). `stallMs` is visual only. The generator must never make the move right after any announcement bad if that move could be skipped by a stall — i.e. skipped moves are simply not executed, so no unavoidable crash exists.
+5. Crash recovery (1 s) is visual only; announcements and scoring continue.
+6. Streak = consecutive correct decisions (caught bad or good let through). Reset by false alarm or crash. Multiplier uses the streak before the current catch and applies only to catches.
+7. Round covers ticks `[0, 40 s)`. Pending moves at the end are discarded; presses at or after the end are ignored.
+8. Precision = caught / (caught + false alarms), recall = caught / bad moves, each 0 when undefined. Rank thresholds live in `config.ts` and are unit-tested.
+9. Real input events are mapped to ticks with `floor(eventTimeSinceRoundStart / TICK_MS)` (event timestamp, not frame time). Test this mapping with simulated 60 Hz and 144 Hz frame sequences and jittered event timestamps.
+10. The press that starts a round is not part of the round's input log.
+11. Bad and decoy shares are realized with exact per-phase quotas (shuffled bags), not independent coin flips. Decoy share is per good move.
+12. Persistence: completed rounds survive a forced reload; at most the in-flight round may be lost.
