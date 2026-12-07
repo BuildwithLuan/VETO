@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createGame, defaultConfig, observe, ramp, step } from '../src';
+import { observedBad } from './generator-helpers';
 
 describe('track generator', () => {
   it('only generates avoidable bad moves for arbitrary seeds', () => {
@@ -14,7 +15,7 @@ describe('track generator', () => {
         if (announcement && announcement.beat !== checkedBeat) {
           checkedBeat = announcement.beat;
           const hazards = view.hazards.flat();
-          const bad = hazards.some(hazard => hazard.lane === announcement.targetLane && hazard.beat === announcement.beat);
+          const bad = observedBad(state, view);
           if (bad) {
             expect(hazards.some(hazard => hazard.lane === state.lane && hazard.beat === announcement.beat)).toBe(false);
             const lane = state.lane;

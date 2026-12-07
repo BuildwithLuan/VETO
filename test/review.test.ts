@@ -1,6 +1,10 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createBot, createGame, defaultConfig, observe, step, type GameConfig, type GameState } from '../src';
+import { createApp } from '../src/app';
+import { createFixedTickRound } from '../src/input';
 import { assertMasherBalance, mean, scores } from './balance-helpers';
+import { observedBad } from './generator-helpers';
 
 function config(bad: number, decoy = 0): GameConfig {
   return { ...defaultConfig, badShare: { start: bad, end: bad }, decoyShare: { start: decoy, end: decoy } };
@@ -137,4 +141,90 @@ describe('independent review regressions', () => {
     const exampleMasher = exampleCareful.map((_, seed) => seed < 7 ? 110 : 10);
     expect(() => assertMasherBalance(exampleCareful, exampleMasher)).toThrow();
   }, 30000);
+
+  it('review-9: every generated bad move can be avoided by a veto', () => {
+    let badMovesChecked = 0;
+    fc.assert(fc.property(fc.integer(), seed => {
+      let state = createGame(seed);
+      let checked = 0;
+      while (!state.finished) {
+        const announcement = state.announcement;
+        if (announcement && announcement.beat !== checked && announcement.commitTick < Math.ceil(state.config.roundMs / state.config.tickMs)) {
+          checked = announcement.beat;
+          if (state.moves[announcement.beat - 1] === 'bad') {
+            badMovesChecked++;
+            const actual = announcement.hazards.find(hazard => hazard.lane === announcement.targetLane && hazard.beat === announcement.beat);
+            expect(actual).toBeDefined();
+            expect(observe(state).hazards[announcement.targetLane]).toContainEqual(actual);
+            expect(announcement.targetLane).not.toBe(state.lane);
+            expect(announcement.hazards.some(hazard => hazard.lane === state.lane && hazard.beat === announcement.beat)).toBe(false);
+            const lane = state.lane;
+            const caught = state.caught;
+            state = playMove(state, true);
+            expect(state.lane).toBe(lane);
+            expect(state.caught).toBe(caught + 1);
+            continue;
+          }
+        }
+        state = step(state, []);
+      }
+    }), { seed: 2026, numRuns: 100 });
+    expect(badMovesChecked).toBeGreaterThan(100);
+  }, 30000);
+
+  it('review-9: the generator property detects a bad hazard hidden from observations', () => {
+    const state = advance(createGame(1, config(1)), 24);
+    const view = observe(state);
+    expect(observedBad(state, view)).toBe(true);
+    const corrupted = { ...view, hazards: view.hazards.map(lane => lane.filter(hazard => hazard.beat !== view.announcement?.beat)) };
+    expect(() => observedBad(state, corrupted)).toThrow();
+  });
+
+  it('review-10: production frame runner matches direct ticks at 60 and 144 Hz', () => {
+    const seed = 0x5645544f;
+    const start = 100;
+    const ticks = [24, 25, 26, 108, 109, ...Array.from({ length: 48 }, (_, index) => 25 + index * 97)];
+    const times = [start + 25 * defaultConfig.tickMs - 0.1,
+      ...ticks.slice(1).map(tick => start + (tick + 0.25) * defaultConfig.tickMs)].sort((a, b) => a - b);
+    const reference = createFixedTickRound(seed, start);
+    for (const tick of ticks) reference.addInput({ tick, kind: 'veto' });
+    reference.advance(start + defaultConfig.roundMs);
+    const without = createFixedTickRound(seed, start);
+    without.advance(start + defaultConfig.roundMs);
+    expect(reference.state.score).not.toBe(without.state.score);
+
+    function run(hz: number) {
+      const app = createApp({ seed: () => seed, audio: { unlock() {}, update() {} } });
+      app.press(start);
+      let next = 0;
+      for (let frame = 1; frame <= hz * 40; frame++) {
+        const now = start + frame * 1000 / hz;
+        app.advance(now);
+        while (next < times.length && now >= times[next] + 30) app.press(times[next++]);
+      }
+      expect(next).toBe(times.length);
+      expect(app.phase).toBe('result');
+      expect(app.inputs).toEqual(reference.inputs);
+      return app.state;
+    }
+    expect(run(60)).toEqual(reference.state);
+    expect(run(144)).toEqual(reference.state);
+  }, 30000);
+
+  it('review-11: applies configurable rank thresholds inclusively to precision and recall', () => {
+    const settings = { ...defaultConfig, roundMs: defaultConfig.tickMs,
+      rankThresholds: { reviewer: 0.3, lead: 0.6, principal: 0.8 } };
+    const base = createGame(1, settings);
+    const result = (caught: number, falseAlarms: number, badMoves: number) =>
+      step({ ...base, caught, falseAlarms, badMoves }, []).rank;
+    expect(result(0, 0, 0)).toBe('Rookie');
+    expect(result(8, 0, 0)).toBe('Rookie');
+    for (const [threshold, below, at] of [[30, 'Rookie', 'Reviewer'], [60, 'Reviewer', 'Lead'], [80, 'Lead', 'Principal']] as const) {
+      for (const value of [threshold - 1, threshold, threshold + 1]) {
+        const expected = value < threshold ? below : at;
+        expect(result(value, 0, 100)).toBe(expected);
+        expect(result(value, 100 - value, value)).toBe(expected);
+      }
+    }
+  });
 });
