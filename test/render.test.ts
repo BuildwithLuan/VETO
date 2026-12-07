@@ -73,10 +73,13 @@ describe('canvas rendering', () => {
     render.render(drawing, state, { width: 600, height: 1000 });
     expect(ctx.setTransform).toHaveBeenLastCalledWith(1.5, 0, 0, 1.5, 0, 0);
     sizeCanvas(canvas, 1200, 400, 1);
+    ctx.moveTo.mockClear();
     render.render(drawing, state, { width: 1200, height: 400 });
     const transform = ctx.setTransform.mock.lastCall!;
     expect(transform[0]).toBeCloseTo(400 / 700);
-    expect(transform[4]).toBeCloseTo((1200 - 1000 * 400 / 700) / 2);
+    expect(transform[4]).toBeCloseTo(0);
+    const laneLines = ctx.moveTo.mock.calls.slice(0, 6);
+    expect((laneLines[5][0] - laneLines[0][0]) * transform[0]).toBeCloseTo(1200 * 0.8);
   });
 
   it('fills and points the announcement arrow as commit approaches and shows vetoes', () => {

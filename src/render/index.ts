@@ -297,8 +297,8 @@ export function createRoundRenderer(): RoundRenderer {
       if (size.width <= 0 || size.height <= 0 || ctx.canvas.width === 0 || ctx.canvas.height === 0) return;
 
       const portrait = size.height > size.width;
-      const width = portrait ? 600 : 1000;
       const height = portrait ? 1000 : 700;
+      const width = portrait ? 600 : size.width * height / size.height;
       const scale = Math.min(size.width / width, size.height / height);
       const x = (size.width - width * scale) / 2;
       const y = (size.height - height * scale) / 2;
