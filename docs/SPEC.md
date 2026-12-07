@@ -83,3 +83,13 @@ Online leaderboards, accounts, multiplayer, GRID data, AI in the product (the au
 10. The press that starts a round is not part of the round's input log.
 11. Bad and decoy shares are realized with exact per-phase quotas (shuffled bags), not independent coin flips. Decoy share is per good move.
 12. Persistence: completed rounds survive a forced reload; at most the in-flight round may be lost.
+
+## 10. Presentation v2 (design pass)
+
+1. **Approaching hazards.** Hazards appear at the top of their lane and travel down, reaching the ship row exactly at their beat. Lookahead: 3 beats. A decoy is therefore readable: the hazard is in the target lane but visibly too far away to arrive at commit. Faint lane scroll lines move at track speed; lane lines pulse on each beat.
+2. **Announcement.** The arrow sits above the ship, fills toward commit, and the target lane is tinted. The word (`LEFT`, `RIGHT`, `STAY`) is large enough to read from 3 m on a 1080p screen.
+3. **Impact.** Catch: big `VETO` stamp over the lane, particle burst in sky blue, chime, multiplier pop. False alarm: amber `FALSE ALARM` text, ship wobble during stall. Crash: red flash, short screen shake (≤ 6 px, ≤ 250 ms), shield icon cracks. Good move let through: subtle ship trail. Respect `prefers-reduced-motion` (no shake, no particles).
+4. **Sky theme.** Background is a deep-navy to sky-blue vertical gradient with two slow parallax layers of soft procedural cloud shapes (canvas-drawn, no assets). Ship: sky-blue arrowhead with a glow. No logos.
+5. **Attract screen.** Full-screen: a dimmed live demo of the `careful` bot playing a fixed seed fills the background; centered large `VETO` title, `Stop the bad moves.`, pulsing `Press to start`; today's top 5 on the right; footer `M Mute · ? About`. When a replay of the latest best catch exists, show it instead of the demo, labelled `Last best catch`.
+6. **Result card.** Centered: rank word, three big numbers (`Caught a/b`, `False x`, `Score s`) and `Best streak n`; a 3-second loop of the round's best catch beside it.
+7. **Layout.** The track is centered with the HUD above it; everything scales with the viewport; tested at 1280×720 and 1920×1080.
