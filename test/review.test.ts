@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createBot, createGame, defaultConfig, observe, step, type GameConfig, type GameState } from '../src';
+import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 function config(bad: number, decoy = 0): GameConfig {
   return { ...defaultConfig, badShare: { start: bad, end: bad }, decoyShare: { start: decoy, end: decoy } };
@@ -119,4 +120,21 @@ describe('independent review regressions', () => {
     state = step(state, []);
     expect(state.badMoves).toBe(1);
   });
+
+  it('review-8: rejects per-seed losses hidden by means and checks the reported tuning', () => {
+    const settings = { ...defaultConfig, maxMultiplier: 1, goodPoints: 0, falseAlarmPoints: -1,
+      badShare: { start: 0, end: 0.3 } };
+    const careful = scores('careful', settings);
+    const jittery = scores('jittery', settings);
+    const never = scores('never', settings);
+    const masher = scores('masher', settings);
+    expect(mean(careful)).toBeGreaterThan(mean(jittery));
+    expect(mean(jittery)).toBeGreaterThan(mean(never));
+    expect(mean(careful)).toBeGreaterThan(mean(masher));
+    expect(mean(masher)).toBeLessThan(0.6 * mean(careful));
+    expect(careful.filter((score, seed) => score > masher[seed])).toHaveLength(200);
+    const exampleCareful = Array<number>(200).fill(100);
+    const exampleMasher = exampleCareful.map((_, seed) => seed < 7 ? 110 : 10);
+    expect(() => assertMasherBalance(exampleCareful, exampleMasher)).toThrow();
+  }, 30000);
 });
