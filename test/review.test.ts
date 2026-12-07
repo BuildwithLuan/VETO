@@ -10,6 +10,14 @@ function advance(state: GameState, tick: number): GameState {
   return state;
 }
 
+function playMove(state: GameState, veto: boolean): GameState {
+  while (!state.announcement && !state.finished) state = step(state, []);
+  if (!state.announcement) throw new Error('No announcement');
+  if (veto) state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
+  while (state.announcement && !state.finished) state = step(state, []);
+  return state;
+}
+
 describe('independent review regressions', () => {
   it('review-1: accepts only presses in the announcement window', () => {
     for (const [pressTick, caught] of [[23, 0], [24, 1], [107, 1], [108, 0]]) {
@@ -25,5 +33,56 @@ describe('independent review regressions', () => {
     const state = advance(createGame(1, config(1)), 107);
     expect(observe(state).announcement?.commitTick).toBe(108);
     expect(createBot('masher', 1)(observe(state))).toEqual([]);
+  });
+
+  it('review-2: counts correct decisions and uses the prior streak for catch multipliers', () => {
+    let bad = createGame(1, config(1));
+    for (let i = 0; i < 3; i++) bad = playMove(bad, true);
+    expect([bad.score, bad.streak, bad.bestStreak]).toEqual([300, 3, 3]);
+    bad = playMove(bad, true);
+    expect([bad.score, bad.streak]).toEqual([500, 4]);
+
+    let good = createGame(1, config(0));
+    for (let i = 0; i < 3; i++) good = playMove(good, false);
+    expect([good.score, good.streak, good.bestStreak]).toEqual([30, 3, 3]);
+
+    let mixed = { ...createGame(1), moves: ['good', 'bad', 'good', 'bad', 'good', 'bad'] as GameState['moves'] };
+    for (const veto of [false, true, false, true]) mixed = playMove(mixed, veto);
+    expect([mixed.score, mixed.streak, mixed.bestStreak]).toEqual([320, 4, 4]);
+    mixed = playMove(mixed, true);
+    expect([mixed.falseAlarms, mixed.streak, mixed.bestStreak]).toEqual([1, 0, 4]);
+    let crashed = { ...createGame(1), moves: ['good', 'bad'] as GameState['moves'] };
+    crashed = playMove(playMove(crashed, false), false);
+    expect([crashed.badMoves, crashed.streak, crashed.bestStreak]).toEqual([1, 0, 1]);
+  });
+
+  it('review-3: recovery continues play and a long stall skips exactly one move', () => {
+    let crashed = playMove(createGame(3, config(1)), false);
+    expect(crashed.tick).toBe(108);
+    while (!crashed.announcement) crashed = step(crashed, []);
+    expect(crashed.announcement?.beat).toBe(2);
+    expect(crashed.tick).toBeLessThan(crashed.recoveryUntilTick);
+    crashed = playMove(crashed, true);
+    expect(crashed.caught).toBe(1);
+
+    let stalled = playMove(createGame(1, { ...config(0), stallMs: 3000 }), true);
+    expect(stalled.falseAlarms).toBe(1);
+    while (!stalled.announcement) stalled = step(stalled, []);
+    expect(stalled.announcement?.beat).toBe(3);
+    expect(stalled.tick).toBeLessThan(stalled.stallUntilTick);
+    stalled = playMove(stalled, false);
+    expect(stalled.score).toBe(-40);
+    while (!stalled.announcement) stalled = step(stalled, []);
+    expect(stalled.announcement?.beat).toBe(4);
+  });
+
+  it('review-4: discards the pending move and inputs at the round end', () => {
+    let state = createGame(1, { ...config(1), roundMs: 900 });
+    while (state.tick < 107) state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
+    expect(state.announcement?.vetoed).toBe(true);
+    state = step(state, [{ tick: 108, kind: 'veto' }]);
+    expect([state.finished, state.tick, state.score, state.caught, state.badMoves, state.shields]).toEqual([true, 108, 0, 0, 0, 3]);
+    expect(state.announcement).toBeNull();
+    expect(step(state, [{ tick: 109, kind: 'veto' }])).toBe(state);
   });
 });
