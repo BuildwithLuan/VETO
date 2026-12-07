@@ -135,6 +135,34 @@ test('forced reload mid-round preserves all completed scores', async ({ page }) 
   }).toBe(board);
 });
 
+test('a pending failed write is not reported as saved before reload or later rounds', async ({ page }) => {
+  await openGame(page);
+  await startRound(page);
+  const first = await advanceRound(page);
+  await expectStoredScores(page, [first]);
+  await page.clock.fastForward(32);
+  await expect(page.locator('#result-saved')).toHaveText('Saved');
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = transaction.apply(this, args);
+      if (args[1] === 'readwrite') tx.abort();
+      return tx;
+    };
+  });
+  await startRound(page);
+  await advanceRound(page);
+  await expect(page.locator('#result-saved')).toHaveText('Saving');
+  await page.reload();
+  await expect(page.locator('#attract')).toBeVisible();
+  await expectStoredScores(page, [first]);
+  await startRound(page);
+  const later = await advanceRound(page);
+  await expectStoredScores(page, [first, later]);
+  await page.clock.fastForward(32);
+  await expect(page.locator('#result-saved')).toHaveText('Saved');
+});
+
 test('20 consecutive rounds stay bounded in heap and execution time', async ({ page, context }, testInfo) => {
   test.setTimeout(240_000);
   const navigationRequests: string[] = [];

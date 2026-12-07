@@ -9,6 +9,7 @@ interface Task { day: string; change?: Change }
 export interface StoredBoard extends TodayBoard {
   subscribe(listener: () => void): () => void;
   whenIdle(): Promise<void>;
+  isSaved(): boolean;
   dispose(): void;
 }
 
@@ -76,7 +77,7 @@ function transact(db: IDBDatabase, task: Task): Promise<Entry[]> {
 
 export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
   const now = options.now ?? (() => new Date());
-  const database = openDatabase(options);
+  let database: Promise<IDBDatabase> | null = null;
   const records = new Map<string, Entry[]>();
   const tasks: Task[] = [];
   const listeners = new Set<() => void>();
@@ -91,8 +92,8 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
   let sequence = 0;
   let currentDay = '';
   let latest: { id: string; score: number } | null = null;
+  let saved = false;
   let running = false;
-  let fallback = false;
   let cached: number[] | null = null;
 
   function notify(): void {
@@ -103,21 +104,26 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
   }
 
   async function drain(): Promise<void> {
+    let retryDelay = 100;
     while (tasks.length) {
       const task = tasks[0];
-      if (!fallback) {
-        try {
-          const db = await database;
-          records.set(task.day, await transact(db, task));
-          if (task.change) {
-            try { channel?.postMessage(task.day); } catch { /* Storage still succeeded. */ }
-          }
-        } catch {
-          fallback = true;
-          void database.then(db => db.close(), () => {});
+      try {
+        const db = await (database ??= openDatabase(options));
+        records.set(task.day, await transact(db, task));
+        if (task.change) {
+          const id = task.change.kind === 'add' ? task.change.entry.id : task.change.id;
+          const score = task.change.kind === 'add' ? task.change.entry.score : task.change.score;
+          if (latest?.id === id && latest.score === score) saved = true;
+          try { channel?.postMessage(task.day); } catch { /* Storage still succeeded. */ }
         }
+        retryDelay = 100;
+      } catch {
+        void database?.then(db => db.close(), () => {});
+        database = null;
+        await new Promise(resolve => setTimeout(resolve, retryDelay));
+        retryDelay = Math.min(retryDelay * 2, 5000);
+        continue;
       }
-      if (fallback) records.set(task.day, apply(records.get(task.day) ?? [], task.change));
       tasks.shift();
       notify();
     }
@@ -136,13 +142,14 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
     if (day !== currentDay) {
       currentDay = day;
       latest = null;
+      saved = false;
       enqueue({ day });
       notify();
     }
   }
 
   if (channel) channel.onmessage = event => {
-    if (!fallback && event.data === currentDay) enqueue({ day: currentDay });
+    if (event.data === currentDay) enqueue({ day: currentDay });
   };
   refresh();
   return {
@@ -151,6 +158,7 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
       if (!Number.isFinite(score)) throw new RangeError('Invalid score');
       const entry = { id: `${session}-${sequence++}`, score };
       latest = entry;
+      saved = false;
       enqueue({ day: currentDay, change: { kind: 'add', entry } });
       notify();
     },
@@ -160,19 +168,20 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
       if (latest?.score !== previous) return;
       enqueue({ day: currentDay, change: { kind: 'replace', id: latest.id, previous, score } });
       latest = { id: latest.id, score };
+      saved = false;
       notify();
     },
     topFive() {
       refresh();
       if (!cached) {
-        let entries = records.get(currentDay) ?? [];
-        for (const task of tasks) if (task.day === currentDay) entries = apply(entries, task.change);
+        const entries = records.get(currentDay) ?? [];
         cached = entries.map(entry => entry.score).sort((a, b) => b - a).slice(0, 5);
       }
       return [...cached];
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     whenIdle() { return running ? new Promise(resolve => waiters.push(resolve)) : Promise.resolve(); },
+    isSaved() { return saved; },
     dispose() { channel?.close(); channel = null; listeners.clear(); },
   };
 }

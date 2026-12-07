@@ -10,17 +10,19 @@ import { createStoredBoard } from '../src/store';
 const day = () => new Date(2026, 11, 8, 12);
 
 describe('persistent today board', () => {
-  it.fails('shows only confirmed scores while a write is pending', async () => {
+  it('shows only confirmed scores while a write is pending', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });
     await board.whenIdle();
     board.add(420);
     expect(board.topFive()).toEqual([]);
+    expect(board.isSaved()).toBe(false);
     await board.whenIdle();
     expect(board.topFive()).toEqual([420]);
+    expect(board.isSaved()).toBe(true);
   });
 
-  it.fails('retries an aborted transaction and persists later completed rounds', async () => {
+  it('retries an aborted transaction and persists later completed rounds', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });
     board.add(100);
@@ -42,18 +44,18 @@ describe('persistent today board', () => {
     } finally { spy.mockRestore(); }
   });
 
-  it('hydrates after reload and reports updates without blocking queued scores', async () => {
+  it('hydrates after reload and reports confirmed updates', async () => {
     const indexedDB = new IDBFactory();
     const first = createStoredBoard({ indexedDB, now: day });
     [5, 10, 3].forEach(score => first.add(score));
-    expect(first.topFive()).toEqual([10, 5, 3]);
+    expect(first.topFive()).toEqual([]);
     await first.whenIdle();
 
     const reloaded = createStoredBoard({ indexedDB, now: day });
     const update = vi.fn();
     reloaded.subscribe(update);
     reloaded.add(7);
-    expect(reloaded.topFive()).toEqual([7]);
+    expect(reloaded.topFive()).toEqual([]);
     await reloaded.whenIdle();
     expect(reloaded.topFive()).toEqual([10, 7, 5, 3]);
     expect(update).toHaveBeenCalled();
@@ -156,10 +158,11 @@ describe('persistent today board', () => {
     [100, 90, 80, 70, 60, 60].forEach(score => board.add(score));
     board.replace(60, 120);
     board.replace(60, 500);
+    await board.whenIdle();
     expect(board.topFive()).toEqual([120, 100, 90, 80, 70]);
     board.replace(120, 0);
-    expect(board.topFive()).toEqual([100, 90, 80, 70, 60]);
     await board.whenIdle();
+    expect(board.topFive()).toEqual([100, 90, 80, 70, 60]);
     const reload = createStoredBoard({ indexedDB, now: day });
     await reload.whenIdle();
     expect(reload.topFive()).toEqual([100, 90, 80, 70, 60]);
@@ -206,26 +209,34 @@ describe('persistent today board', () => {
     expect(board.topFive()).toEqual([10]);
   });
 
-  it('falls back if IndexedDB is unavailable or open throws, retaining queued operations', async () => {
+  it('retries when opening IndexedDB throws, retaining queued operations', async () => {
     const indexedDB = new IDBFactory();
-    vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('denied'); });
-    for (const factory of [null, indexedDB]) {
-      const board = createStoredBoard({ indexedDB: factory, now: day });
-      [5, 4, 3, 2, 1, 0].forEach(score => board.add(score));
-      board.replace(0, 6);
-      await board.whenIdle();
-      expect(board.topFive()).toEqual([6, 5, 4, 3, 2]);
-      expect(() => board.add(NaN)).toThrow(RangeError);
-      expect(() => board.replace(6, Infinity)).toThrow(RangeError);
-    }
+    const spy = vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('denied'); });
+    const board = createStoredBoard({ indexedDB, now: day });
+    [5, 4, 3, 2, 1, 0].forEach(score => board.add(score));
+    board.replace(0, 6);
+    expect(board.isSaved()).toBe(false);
+    expect(board.topFive()).toEqual([]);
+    spy.mockRestore();
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([6, 5, 4, 3, 2]);
+    expect(() => board.add(NaN)).toThrow(RangeError);
+    expect(() => board.replace(6, Infinity)).toThrow(RangeError);
   });
 
-  it('falls back after an asynchronous open error without losing queued writes', async () => {
+  it('retries after an asynchronous open error without losing queued writes', async () => {
     const indexedDB = new IDBFactory();
     const request = indexedDB.open('veto', 2);
+    request.onupgradeneeded = () => { request.result.createObjectStore('days', { keyPath: 'day' }); };
     await new Promise<void>((resolve, reject) => {
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
+    });
+    const open = indexedDB.open.bind(indexedDB);
+    let first = true;
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (first) { first = false; return open(name, 1); }
+      return open(name, version === 1 ? 2 : version);
     });
     const board = createStoredBoard({ indexedDB, now: day });
     board.add(4);
@@ -235,7 +246,7 @@ describe('persistent today board', () => {
     expect(board.topFive()).toEqual([8, 4]);
   });
 
-  it('falls back on transaction abort with hydrated and queued scores intact', async () => {
+  it('retries transaction aborts with hydrated and queued scores intact', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });
     board.add(10);
@@ -250,9 +261,11 @@ describe('persistent today board', () => {
       board.add(2);
       board.replace(2, 20);
       board.add(5);
-      await board.whenIdle();
-      expect(board.topFive()).toEqual([20, 10, 5]);
+      expect(board.topFive()).toEqual([10]);
+      expect(board.isSaved()).toBe(false);
     } finally { spy.mockRestore(); }
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([20, 10, 5]);
   });
 
   it('retains queued operations when a write aborts after reading and putting', async () => {
@@ -270,12 +283,13 @@ describe('persistent today board', () => {
       board.add(4);
       board.replace(4, 20);
       board.add(7);
-      await board.whenIdle();
-      expect(board.topFive()).toEqual([20, 10, 7]);
+      expect(board.topFive()).toEqual([10]);
     } finally { spy.mockRestore(); }
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([20, 10, 7]);
     const reload = createStoredBoard({ indexedDB, now: day });
     await reload.whenIdle();
-    expect(reload.topFive()).toEqual([10]);
+    expect(reload.topFive()).toEqual([20, 10, 7]);
   });
 
   it('persists and replaces an actual completed round after a late input', async () => {

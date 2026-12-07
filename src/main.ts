@@ -19,6 +19,7 @@ const resultStreak = document.querySelector<HTMLElement>('#result-streak')!;
 const resultCaught = document.querySelector<HTMLElement>('#result-caught')!;
 const resultFalse = document.querySelector<HTMLElement>('#result-false')!;
 const resultScore = document.querySelector<HTMLElement>('#result-score')!;
+const resultSaved = document.querySelector<HTMLElement>('#result-saved')!;
 const replayLabel = document.querySelector<HTMLElement>('#replay-label')!;
 const resultReplay = document.querySelector<HTMLElement>('#result-replay')!;
 const replayCanvas = document.querySelector<HTMLCanvasElement>('#replay')!;
@@ -81,6 +82,7 @@ function render(time: number): void {
     resultFalse.textContent = String(view.falseAlarms);
     resultScore.textContent = String(view.score);
     resultStreak.textContent = `Best streak ${view.bestStreak}`;
+    resultSaved.textContent = storedBoard.isSaved() ? 'Saved' : 'Saving';
   }
   if (phase === 'attract') {
     board.textContent = app.board.topFive().join('  ·  ') || 'No scores yet';
