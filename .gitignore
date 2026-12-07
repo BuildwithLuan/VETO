@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.vite/
+*.log
+.env*
+# GRID data must never be committed (license §3). Keep it outside the repo.
+data/
+grid/
+*.zst
+*.jsonl
+*.duckdb
+*.parquet
+.junie/sessions/

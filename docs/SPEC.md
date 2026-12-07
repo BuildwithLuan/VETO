@@ -1,0 +1,70 @@
+# VETO — Spec v1
+
+## 1. Pitch
+
+A 40-second, one-button booth game. An autopilot ship flies a lane track and announces each next move a beat ahead. Some moves are wrong (they steer into a hazard). Some look wrong but are safe. You hold the only button: **VETO**. Catch the bad moves, let the good ones through.
+
+Design goals, in order:
+1. A first-time player understands it within the first 10 seconds without instructions.
+2. Spectators can read the telegraph too (big arrows, clear hazards) — the crowd can shout "veto!".
+3. Mashing never wins: careful play must beat spamming the button.
+4. A round is self-contained: attract screen → 40 s round → result card → back to attract. A new player starts by pressing the button.
+
+## 2. Rules (all numbers live in `src/sim/config.ts`)
+
+- Track: 5 lanes, the ship sits in one lane. Time advances in fixed ticks (`TICK_MS = 1000/120`).
+- Beats: every `beatMs` (starts 900 ms, ramps linearly to 520 ms at 40 s) the autopilot **commits** a move: left, right or stay. The move is **announced** `leadMs` before commit (starts 700 ms, ramps to 380 ms).
+- Hazards scroll toward the ship; each hazard occupies one lane at a given beat.
+- A move is **bad** if the lane the ship would occupy after the commit has a hazard at that beat. Otherwise it is **good**.
+- **Decoys**: good moves announced while a hazard is visible in the target lane but will have cleared it by commit time (or adjacent-lane hazards) — they look risky but are safe. Decoy share ramps from 10 % to 30 %.
+- Bad-move share ramps from 20 % to 35 %. The generator never produces an unavoidable crash: if a bad move is vetoed the ship stays in a safe lane.
+- Pressing VETO during an announcement window cancels that move (ship stays). One press per announcement; extra presses in the same window are ignored. Presses outside any window do nothing except a small "miss" flash (no score change).
+- Scoring:
+  - caught bad move: +100 × streak multiplier (multiplier = 1 + floor(streak/3), max 4)
+  - vetoed good move (false alarm): −50, streak reset, ship stalls for `stallMs = 400` (next announcement is skipped)
+  - missed bad move: crash — shield −1, streak reset, 1 s recovery (no game over; shields only affect the result card rank)
+  - good move let through: +10
+- Round ends at 40 s. Result card: `Caught a/b · False x · Score s`, a one-word rank (`Rookie`, `Reviewer`, `Lead`, `Principal`) from precision and recall, and the best streak.
+
+## 3. Determinism
+
+- Simulation (`src/sim/`) is pure TypeScript with no DOM: `createGame(seed, config)`, `step(state, input[]) → state`. All randomness from a seeded PRNG (mulberry32).
+- Inputs are recorded as `{tick, kind:'veto'}`. Replaying the same seed and inputs yields an identical final state and score. Rendering never mutates simulation state.
+- Frame rate independence: the renderer accumulates real time and calls `step` per fixed tick, so 60 Hz and 144 Hz displays produce the same result for the same input ticks.
+
+## 4. Bots (`src/bots/`) and balance tests
+
+Bots receive the same observation a human sees (announcement, visible hazards) and return presses:
+- `masher`: presses in every announcement window.
+- `never`: never presses.
+- `careful`: presses only when the announced target lane contains a hazard that will still be there at commit (perfect reading), with human-like reaction delay sampled from 180–320 ms; misses a window if the delay exceeds it.
+- `jittery`: careful, but also false-presses on 25 % of decoys.
+
+Balance acceptance (`test/balance.test.ts`, 200 seeds each): mean score careful > jittery > never and careful > masher; masher < 0.6 × careful. These tests guard every tuning change.
+
+## 5. Presentation
+
+- Canvas 2D, no external assets. Palette: deep navy background, Cloud9-like sky blue for the ship, white UI, hazard red, decoy amber outline. No team logos, no third-party characters.
+- Announcement: a large arrow above the ship that fills as the commit approaches; hazards in the target lane pulse.
+- Sound: WebAudio synthesized beeps (announce tick, catch chime, false-alarm buzz, crash thud). Mute toggle `M`.
+- Input: Space, Enter, any gamepad button, or touch/click anywhere on the canvas.
+- Attract screen: title `VETO`, one line `Stop the bad moves.`, `Press to start`, and a looping replay of the most recent round's best catch.
+- Result card shown 6 s, then back to attract. Pressing during the card starts a new round immediately.
+- Local best board: top 5 scores of the day (no names), stored in IndexedDB with atomic writes; survives a forced reload.
+
+## 6. Booth operation
+
+- Works offline: production build is a static PWA with a service worker that precaches all assets. `npm run booth` serves `dist/` on localhost and prints the Chrome kiosk command.
+- 20 consecutive rounds without reload must not leak memory or slow down (Playwright soak test).
+- Forced reload during a round: the board keeps all completed rounds.
+
+## 7. Non-goals
+
+Online leaderboards, accounts, multiplayer, GRID data, AI in the product (the autopilot is a deterministic rule-based script and the UI says so in the about panel).
+
+## 8. Acceptance
+
+- `npm run check` green (typecheck, lint, unit, property and balance tests).
+- Replay test: 50 random seeds × random inputs → identical state on replay.
+- Fixed-tick test: same inputs delivered via 60 Hz vs 144 Hz frame sequences → same score.
+- Playwright: attract → round → result → attract with keyboard only; offline reload works; 20-round soak.
