@@ -56,4 +56,22 @@ describe('simulation', () => {
     expect(state.rank).toBe('Rookie');
     expect(step(state, [])).toBe(state);
   });
+
+  it('ignores outside and repeated presses and lets a good move score', () => {
+    let state = createGame(5, config(0));
+    state = step(state, [{ tick: 1, kind: 'veto' }]);
+    expect(state.score).toBe(0);
+    expect(state.missFlashUntilTick).toBeGreaterThan(state.tick);
+    state = until(state, current => current.announcement !== null);
+    const view = observe(state);
+    view.hazards[0].push({ lane: 0, beat: 1, impactTick: 1 });
+    expect(state.announcement!.hazards).toEqual([]);
+    state = until(state, current => current.beat === 2);
+    expect(state.score).toBe(10);
+    state = until(state, current => current.announcement !== null);
+    state = step(state, [{ tick: state.tick + 1, kind: 'veto' }, { tick: state.tick + 1, kind: 'veto' }]);
+    state = until(state, current => current.beat === 3, true);
+    expect(state.falseAlarms).toBe(1);
+    expect(state.score).toBe(-40);
+  });
 });
