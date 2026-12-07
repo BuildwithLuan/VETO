@@ -93,6 +93,19 @@ describe('app lifecycle', () => {
     expect(app.inputs).toEqual([]);
   });
 
+  it.fails('routes late previous-round inputs by timestamp after the next round starts', () => {
+    function run(reverse: boolean) {
+      const app = createApp({ audio: audio(), seed: () => 3 });
+      app.press(0);
+      app.advance(40_000);
+      for (const time of reverse ? [40_001, 39_400] : [39_400, 40_001]) app.press(time);
+      expect(app.roundId).toBe(2);
+      app.advance(80_001);
+      return app.board.topFive();
+    }
+    expect(run(true)).toEqual(run(false));
+  });
+
   it('produces the same result at different frame rates with delayed inputs', () => {
     const times = [250, 950, 2100, 3150, 5700, 9300, 15000, 24000, 39000];
     function run(hz: number) {
