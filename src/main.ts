@@ -4,6 +4,7 @@ import { createApp } from './app';
 import { createAudio } from './audio';
 import { createInput } from './input';
 import { createRoundRenderer, sizeCanvas } from './render';
+import { createStoredBoard } from './store';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
 const context = canvas.getContext('2d')!;
@@ -14,7 +15,8 @@ const resultRank = document.querySelector<HTMLElement>('#result-rank')!;
 const resultStreak = document.querySelector<HTMLElement>('#result-streak')!;
 const board = document.querySelector<HTMLElement>('#board')!;
 const audio = createAudio();
-const app = createApp({ audio });
+const storedBoard = createStoredBoard();
+const app = createApp({ audio, board: storedBoard });
 const roundRenderer = createRoundRenderer();
 const replayRenderer = createRoundRenderer();
 let size = sizeCanvas(canvas, window.innerWidth, window.innerHeight);
@@ -86,6 +88,7 @@ function onPageHide(event: PageTransitionEvent): void {
   window.removeEventListener('pagehide', onPageHide);
   input.dispose();
   audio.dispose();
+  storedBoard.dispose();
 }
 window.addEventListener('pagehide', onPageHide);
 
