@@ -1,4 +1,4 @@
-import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { createBot } from '../src/bots';
@@ -8,9 +8,177 @@ import { observe } from '../src/sim/game';
 import { createStoredBoard } from '../src/store';
 
 const day = () => new Date(2026, 11, 8, 12);
+type Entry = { id: string; score: number; open?: true };
+
+function testLocks() {
+  const held = new Map<string, symbol>();
+  return {
+    held,
+    request(name: string, options: { ifAvailable?: boolean }, callback: (lock: object | null) => Promise<unknown>) {
+      if (held.has(name) && options.ifAvailable) return Promise.resolve(callback(null));
+      if (held.has(name)) throw new Error('Unexpected lock contention');
+      const token = Symbol();
+      held.set(name, token);
+      return Promise.resolve(callback({ name })).finally(() => {
+        if (held.get(name) === token) held.delete(name);
+      });
+    },
+  };
+}
+
+async function readEntries(indexedDB: IDBFactory, dayKey = '2026-12-08'): Promise<Entry[]> {
+  const request = indexedDB.open('veto', 1);
+  return new Promise((resolve, reject) => {
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const get = request.result.transaction('days').objectStore('days').get(dayKey);
+      get.onsuccess = () => { request.result.close(); resolve(get.result?.entries ?? []); };
+      get.onerror = () => reject(get.error);
+    };
+  });
+}
 
 describe('persistent today board', () => {
-  it.fails('bounds stored candidates and write sizes after a long run', async () => {
+  it('reclaims abruptly abandoned sessions across days but preserves live owners', async () => {
+    const indexedDB = new IDBFactory();
+    const locks = testLocks();
+    vi.stubGlobal('navigator', { locks });
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    try {
+      let date = day();
+      const live = createStoredBoard({ indexedDB, now: () => date });
+      const low = live.add(1);
+      await live.whenIdle();
+      for (let i = 0; i < 10; i++) {
+        const abandoned = createStoredBoard({ indexedDB, now: () => date });
+        abandoned.add(10 + i);
+        await abandoned.whenIdle();
+        const id = (await readEntries(indexedDB)).find(entry => entry.score === 10 + i)!.id;
+        const lock = [...locks.held.keys()].find(name => id.startsWith(name.split('-session-')[1]))!;
+        expect(lock).toBeTruthy();
+        locks.held.delete(lock);
+      }
+      date = new Date(2026, 11, 9, 12);
+      const cleaner = createStoredBoard({ indexedDB, now: () => date });
+      await cleaner.whenIdle();
+      const yesterday = await readEntries(indexedDB);
+      expect(yesterday.filter(entry => entry.open).map(entry => entry.id)).toEqual([low]);
+      expect(yesterday.filter(entry => !entry.open).map(entry => entry.score).sort((a, b) => b - a)).toEqual([19, 18, 17, 16, 15]);
+      live.replace(1, 100, low);
+      await live.whenIdle();
+      expect((await readEntries(indexedDB)).find(entry => entry.id === low)?.score).toBe(100);
+      live.dispose(); cleaner.dispose();
+      await Promise.all([live.whenIdle(), cleaner.whenIdle()]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('holds a dead owner’s lock throughout cleanup and retries an aborted cleanup', async () => {
+    const indexedDB = new IDBFactory();
+    const locks = testLocks();
+    vi.stubGlobal('navigator', { locks });
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    try {
+      const abandoned = createStoredBoard({ indexedDB, now: day });
+      const id = abandoned.add(10);
+      await abandoned.whenIdle();
+      const name = [...locks.held.keys()].find(key => id.startsWith(key.split('-session-')[1]))!;
+      locks.held.delete(name);
+      const put = IDBObjectStore.prototype.put;
+      let abort = true;
+      let checked = 0;
+      const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+        const record = args[0] as { entries: Entry[] };
+        if (record.entries.some(entry => entry.id === id && !entry.open)) {
+          expect(locks.held.has(name)).toBe(true);
+          checked++;
+          const result = put.apply(this, args);
+          if (abort) { abort = false; this.transaction.abort(); }
+          return result;
+        }
+        return put.apply(this, args);
+      });
+      try {
+        const cleaner = createStoredBoard({ indexedDB, now: day });
+        await cleaner.whenIdle();
+        expect(checked).toBe(2);
+        expect(await readEntries(indexedDB)).toEqual([{ id, score: 10 }]);
+        cleaner.dispose();
+        await cleaner.whenIdle();
+      } finally { spy.mockRestore(); }
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('retains the session lock until a failed disposal write is retried', async () => {
+    const indexedDB = new IDBFactory();
+    const locks = testLocks();
+    vi.stubGlobal('navigator', { locks });
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    try {
+      const board = createStoredBoard({ indexedDB, now: day });
+      const id = board.add(10);
+      await board.whenIdle();
+      const name = [...locks.held.keys()].find(key => id.startsWith(key.split('-session-')[1]))!;
+      const transaction = IDBDatabase.prototype.transaction;
+      let aborted = false;
+      const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+        const tx = transaction.apply(this, args);
+        if (args[1] === 'readwrite' && !aborted) { aborted = true; tx.abort(); }
+        return tx;
+      });
+      try {
+        board.dispose();
+        await vi.waitFor(() => expect(aborted).toBe(true));
+        expect(locks.held.has(name)).toBe(true);
+        expect((await readEntries(indexedDB)).find(entry => entry.id === id)?.open).toBe(true);
+      } finally { spy.mockRestore(); }
+      await board.whenIdle();
+      expect(await readEntries(indexedDB)).toEqual([{ id, score: 10 }]);
+      await vi.waitFor(() => expect(locks.held.has(name)).toBe(false));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('preserves unowned legacy rounds and falls back safely when locks are unavailable', async () => {
+    const indexedDB = new IDBFactory();
+    vi.stubGlobal('navigator', {});
+    const legacy = createStoredBoard({ indexedDB, now: day });
+    const old = legacy.add(1);
+    await legacy.whenIdle();
+    const locks = testLocks();
+    vi.stubGlobal('navigator', { locks });
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    try {
+      const owned = createStoredBoard({ indexedDB, now: day });
+      const id = owned.add(2);
+      await owned.whenIdle();
+      const saved = await readEntries(indexedDB);
+      expect(saved.find(entry => entry.id === old)).toEqual({ id: old, score: 1, open: true });
+      expect(saved.find(entry => entry.id === id)).toMatchObject({ id, score: 2, open: true, owner: expect.any(String) });
+      locks.held.clear();
+      vi.stubGlobal('navigator', {});
+      const fallback = createStoredBoard({ indexedDB, now: day });
+      fallback.add(3);
+      await fallback.whenIdle();
+      expect((await readEntries(indexedDB)).filter(entry => entry.open)).toHaveLength(3);
+      fallback.dispose();
+      await fallback.whenIdle();
+      vi.stubGlobal('navigator', { locks: { request: () => Promise.reject(new Error('Locks denied')) } });
+      const denied = createStoredBoard({ indexedDB, now: day });
+      const deniedId = denied.add(4);
+      await denied.whenIdle();
+      expect((await readEntries(indexedDB)).find(entry => entry.id === deniedId))
+        .toEqual({ id: deniedId, score: 4, open: true });
+      vi.stubGlobal('navigator', { locks });
+      const cleaner = createStoredBoard({ indexedDB, now: day });
+      await cleaner.whenIdle();
+      const recovered = await readEntries(indexedDB);
+      expect(recovered.find(entry => entry.id === id)).toEqual({ id, score: 2 });
+      expect(recovered.find(entry => entry.id === old)).toEqual({ id: old, score: 1, open: true });
+      expect(recovered.find(entry => entry.id === deniedId)?.open).toBe(true);
+      legacy.dispose(); denied.dispose(); cleaner.dispose();
+      await Promise.all([legacy.whenIdle(), denied.whenIdle(), cleaner.whenIdle()]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('bounds stored candidates and write sizes after a long run', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });
     const put = IDBObjectStore.prototype.put;
@@ -28,7 +196,7 @@ describe('persistent today board', () => {
     } finally { spy.mockRestore(); board.dispose(); }
   });
 
-  it.fails('releases previous days from memory and rehydrates on return', async () => {
+  it('releases previous days from memory and rehydrates on return', async () => {
     const indexedDB = new IDBFactory();
     let date = day();
     const board = createStoredBoard({ indexedDB, now: () => date });
@@ -42,6 +210,161 @@ describe('persistent today board', () => {
     await board.whenIdle();
     expect(board.topFive()).toEqual([10]);
     board.dispose();
+  });
+
+  it('reads legacy records and compacts them on the next write', async () => {
+    const indexedDB = new IDBFactory();
+    const request = indexedDB.open('veto', 1);
+    request.onupgradeneeded = () => { request.result.createObjectStore('days', { keyPath: 'day' }); };
+    await new Promise<void>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('days', 'readwrite');
+        tx.objectStore('days').put({ day: '2026-12-08', entries: [1, 5, 3, 7, 2, 6, 4].map(score => ({ id: `old-${score}`, score })) });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    const board = createStoredBoard({ indexedDB, now: day });
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([7, 6, 5, 4, 3]);
+    board.add(0);
+    await board.whenIdle();
+    expect((await readEntries(indexedDB)).map(entry => entry.score).sort((a, b) => b - a)).toEqual([7, 6, 5, 4, 3, 0]);
+    board.replace(0, 10);
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([10, 7, 6, 5, 4]);
+    board.dispose();
+    await board.whenIdle();
+    expect(await readEntries(indexedDB)).toHaveLength(5);
+  });
+
+  it('keeps low open candidates from other tabs while closing and amending rounds', async () => {
+    const indexedDB = new IDBFactory();
+    const a = createStoredBoard({ indexedDB, now: day });
+    const b = createStoredBoard({ indexedDB, now: day });
+    [100, 90, 80, 70, 60, 1, 2, 3].forEach(score => a.add(score));
+    const low = b.add(4);
+    b.add(5);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+    let entries = await readEntries(indexedDB);
+    expect(entries.filter(entry => !entry.open).map(entry => entry.score).sort((x, y) => y - x)).toEqual([100, 90, 80, 70, 60]);
+    expect(entries.filter(entry => entry.open).map(entry => entry.score).sort((x, y) => x - y)).toEqual([2, 3, 4, 5]);
+    b.replace(4, 110, low);
+    a.replace(3, 120);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+    expect((await readEntries(indexedDB)).map(entry => entry.score).sort((x, y) => y - x).slice(0, 5)).toEqual([120, 110, 100, 90, 80]);
+    b.replace(110, 0, low);
+    a.replace(120, -1);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+    const reload = createStoredBoard({ indexedDB, now: day });
+    await reload.whenIdle();
+    expect(reload.topFive()).toEqual([100, 90, 80, 70, 60]);
+    b.dispose();
+    await b.whenIdle();
+    entries = await readEntries(indexedDB);
+    expect(entries.filter(entry => entry.open).map(entry => entry.score).sort((x, y) => x - y)).toEqual([-1, 2]);
+    a.dispose(); reload.dispose();
+    await a.whenIdle();
+    expect(await readEntries(indexedDB)).toHaveLength(5);
+  });
+
+  it('atomically retries rollover closure and preserves yesterday’s other amendable round', async () => {
+    const indexedDB = new IDBFactory();
+    let date = day();
+    const board = createStoredBoard({ indexedDB, now: () => date });
+    [100, 90, 80, 70, 60].forEach(score => board.add(score));
+    const first = board.add(1);
+    const second = board.add(2);
+    await board.whenIdle();
+    date = new Date(2026, 11, 9, 12);
+    const put = IDBObjectStore.prototype.put;
+    let aborted = false;
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      const request = put.apply(this, args);
+      if (!aborted) { aborted = true; this.transaction.abort(); }
+      return request;
+    });
+    try {
+      board.add(3);
+      await vi.waitFor(() => expect(aborted).toBe(true));
+      expect((await readEntries(indexedDB)).find(entry => entry.id === first)?.open).toBe(true);
+      expect(await readEntries(indexedDB, '2026-12-09')).toEqual([]);
+    } finally { spy.mockRestore(); }
+    board.replace(2, 110, second);
+    board.replace(1, 200, first);
+    await board.whenIdle();
+    expect((await readEntries(indexedDB)).some(entry => entry.id === first)).toBe(false);
+    expect((await readEntries(indexedDB)).find(entry => entry.id === second)).toEqual({ id: second, score: 110, open: true });
+    date = day();
+    expect(board.topFive()).toEqual([]);
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([110, 100, 90, 80, 70]);
+    board.dispose();
+    await board.whenIdle();
+  });
+
+  it('does not close another tab’s yesterday round when its own rounds roll over', async () => {
+    const indexedDB = new IDBFactory();
+    let aDate = day();
+    const a = createStoredBoard({ indexedDB, now: () => aDate });
+    const b = createStoredBoard({ indexedDB, now: day });
+    [100, 90, 80, 70, 60, 1, 2].forEach(score => a.add(score));
+    const other = b.add(3);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+    aDate = new Date(2026, 11, 9, 12);
+    a.add(4);
+    a.add(5);
+    b.replace(3, 110, other);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+    const yesterday = await readEntries(indexedDB);
+    expect(yesterday.filter(entry => entry.open)).toEqual([{ id: other, score: 110, open: true }]);
+    expect(yesterday.filter(entry => !entry.open).map(entry => entry.score).sort((x, y) => y - x)).toEqual([100, 90, 80, 70, 60]);
+    expect((await readEntries(indexedDB, '2026-12-09')).filter(entry => entry.open)).toHaveLength(2);
+    const reload = createStoredBoard({ indexedDB, now: day });
+    await reload.whenIdle();
+    expect(reload.topFive()).toEqual([110, 100, 90, 80, 70]);
+    a.dispose(); b.dispose(); reload.dispose();
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+  });
+
+  it('preserves abandoned open records because another tab may still be suspended', async () => {
+    const indexedDB = new IDBFactory();
+    const abandoned = Array.from({ length: 4 }, () => createStoredBoard({ indexedDB, now: day }));
+    abandoned.forEach((board, index) => { board.add(index); });
+    await Promise.all(abandoned.map(board => board.whenIdle()));
+    const active = createStoredBoard({ indexedDB, now: day });
+    [100, 90, 80, 70, 60, 50, 40].forEach(score => active.add(score));
+    await active.whenIdle();
+    const entries = await readEntries(indexedDB);
+    expect(entries.filter(entry => entry.open).map(entry => entry.score).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 40, 50]);
+    expect(entries.filter(entry => !entry.open)).toHaveLength(5);
+    abandoned.forEach(board => { board.dispose(); });
+    active.dispose();
+    await Promise.all([...abandoned, active].map(board => board.whenIdle()));
+    expect(await readEntries(indexedDB)).toHaveLength(5);
+  });
+
+  it('retries disposal closure after a failed transaction', async () => {
+    const indexedDB = new IDBFactory();
+    const board = createStoredBoard({ indexedDB, now: day });
+    [100, 90, 80, 70, 60, 1, 2].forEach(score => board.add(score));
+    await board.whenIdle();
+    const transaction = IDBDatabase.prototype.transaction;
+    let aborted = false;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      const tx = transaction.apply(this, args);
+      if (args[1] === 'readwrite' && !aborted) { aborted = true; tx.abort(); }
+      return tx;
+    });
+    try {
+      board.dispose();
+      await vi.waitFor(() => expect(aborted).toBe(true));
+      expect((await readEntries(indexedDB)).filter(entry => entry.open)).toHaveLength(2);
+    } finally { spy.mockRestore(); }
+    await board.whenIdle();
+    expect((await readEntries(indexedDB)).map(entry => entry.score).sort((a, b) => b - a)).toEqual([100, 90, 80, 70, 60]);
   });
   it('amends the previous round by identity after an equal-score later round finishes', async () => {
     const indexedDB = new IDBFactory();
@@ -176,18 +499,10 @@ describe('persistent today board', () => {
     const reload = createStoredBoard({ indexedDB, now: day });
     await reload.whenIdle();
     expect(reload.topFive()).toEqual([99, 98, 97, 96, 95]);
-    const request = indexedDB.open('veto', 1);
-    const record = await new Promise<{ entries: { id: string; score: number }[] }>((resolve, reject) => {
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const get = request.result.transaction('days').objectStore('days').get('2026-12-08');
-        get.onsuccess = () => { request.result.close(); resolve(get.result); };
-        get.onerror = () => reject(get.error);
-      };
-    });
-    expect(record.entries).toHaveLength(100);
-    expect(new Set(record.entries.map(entry => entry.score)).size).toBe(100);
-    expect(record.entries.every(entry => Object.keys(entry).sort().join(',') === 'id,score')).toBe(true);
+    const entries = await readEntries(indexedDB);
+    expect(entries.filter(entry => !entry.open).map(entry => entry.score).sort((a, b) => b - a)).toEqual([89, 88, 87, 86, 85]);
+    expect(entries.filter(entry => entry.open).map(entry => entry.score).sort((a, b) => b - a)).toEqual([99, 98, 97, 96, 95, 94, 93, 92, 91, 90]);
+    expect(new Set(entries.map(entry => entry.id)).size).toBe(15);
   });
 
   it('distinguishes tied latest rounds across tabs when both are amended', async () => {
@@ -233,7 +548,7 @@ describe('persistent today board', () => {
     board.add(20);
     await board.whenIdle();
     date = new Date(2026, 11, 8, 23, 0);
-    expect(board.topFive()).toEqual([10]);
+    expect(board.topFive()).toEqual([]);
     await board.whenIdle();
     expect(board.topFive()).toEqual([10]);
     date = new Date(2026, 11, 9, 12);
@@ -257,7 +572,7 @@ describe('persistent today board', () => {
     await board.whenIdle();
     expect(board.topFive()).toEqual([50, 20]);
     date = new Date(2026, 11, 8, 23, 59);
-    expect(board.topFive()).toEqual([10]);
+    expect(board.topFive()).toEqual([]);
     await board.whenIdle();
     expect(board.topFive()).toEqual([10]);
   });

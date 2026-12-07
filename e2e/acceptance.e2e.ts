@@ -33,7 +33,7 @@ async function advanceRound(page: Page, renderEveryFrame = false): Promise<numbe
   return Number(match![1]);
 }
 
-async function entries(page: Page): Promise<{ id: string; score: number }[]> {
+async function entries(page: Page): Promise<{ id: string; score: number; open?: true; owner?: string }[]> {
   return page.evaluate(dayKey => new Promise((resolve, reject) => {
     const request = indexedDB.open('veto', 1);
     request.onerror = () => reject(request.error);
@@ -47,7 +47,11 @@ async function entries(page: Page): Promise<{ id: string; score: number }[]> {
 }
 
 async function expectStoredScores(page: Page, scores: number[]): Promise<void> {
-  await expect.poll(async () => (await entries(page)).map(entry => entry.score)).toEqual(scores);
+  const closed = scores.slice(0, -2).map((score, index) => ({ score, index }))
+    .sort((a, b) => b.score - a.score).slice(0, 5);
+  const retained = new Set(closed.map(entry => entry.index));
+  const expected = scores.filter((_, index) => index >= scores.length - 2 || retained.has(index));
+  await expect.poll(async () => (await entries(page)).map(entry => entry.score)).toEqual(expected);
 }
 
 const test = base.extend<{ browserErrors: void }>({
@@ -127,12 +131,72 @@ test('forced reload mid-round preserves all completed scores', async ({ page }) 
   await expect(page.locator('#result')).toBeHidden();
   await page.reload();
   await expect(page.locator('#attract')).toBeVisible();
-  await expect.poll(() => entries(page)).toEqual(completed);
+  await expect.poll(async () => (await entries(page)).map(({ id, score }) => ({ id, score })))
+    .toEqual(completed.map(({ id, score }) => ({ id, score })));
   const board = [...scores].sort((a, b) => b - a).slice(0, 5).join('  ·  ');
   await expect.poll(async () => {
     await page.clock.fastForward(100);
     return page.locator('#board').textContent();
   }).toBe(board);
+});
+
+test('native locks preserve a live tab and recover abruptly abandoned sessions', async ({ page, context }) => {
+  await openGame(page);
+  await startRound(page);
+  const liveScore = await advanceRound(page);
+  await expectStoredScores(page, [liveScore]);
+  const live = (await entries(page))[0];
+  expect(live.open).toBe(true);
+  expect(live.owner).toBeTruthy();
+  const cdp = await context.newCDPSession(page);
+  const cleaner = await context.newPage();
+  await cleaner.goto('/');
+  await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+  expect(await cleaner.evaluate(async owner => (await navigator.locks.query()).held
+    ?.some(lock => lock.name === `veto-board-session-${owner}`), live.owner)).toBe(true);
+
+  for (let i = 0; i < 8; i++) {
+    const owner = await context.newPage();
+    await owner.goto('/');
+    await owner.evaluate(async ({ index, dayKey }) => {
+      const session = `abrupt-${index}`;
+      await new Promise<void>((resolve, reject) => {
+        void navigator.locks.request(`veto-board-session-${session}`, async () => {
+          resolve();
+          await new Promise<void>(() => {});
+        }).catch(reject);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('veto', 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('days', 'readwrite');
+          const store = tx.objectStore('days');
+          const get = store.get(dayKey);
+          get.onsuccess = () => {
+            const record = get.result ?? { day: dayKey, entries: [] };
+            record.entries.push({ id: `${session}-0`, score: 1000 + index, open: true, owner: session });
+            store.put(record);
+          };
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = () => { db.close(); reject(tx.error); };
+        };
+      });
+    }, { index: i, dayKey: day });
+    await owner.close();
+  }
+  await cleaner.reload();
+  await expect.poll(async () => {
+    const saved = await entries(cleaner);
+    return saved.filter(entry => entry.id.startsWith('abrupt-') && entry.open).length;
+  }).toBe(0);
+  const saved = await entries(cleaner);
+  expect(saved.find(entry => entry.id === live.id)).toMatchObject({ score: liveScore, open: true });
+  expect(saved.filter(entry => !entry.open).map(entry => entry.score).sort((a, b) => b - a))
+    .toEqual([1007, 1006, 1005, 1004, 1003]);
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+  await cleaner.close();
 });
 
 test('a pending failed write is not reported as saved before reload or later rounds', async ({ page }) => {
@@ -195,7 +259,11 @@ test('20 consecutive rounds stay bounded in heap and execution time', async ({ p
   log(`Soak: heap early/late ${(earlyHeap / 1048576).toFixed(2)}/${(lateHeap / 1048576).toFixed(2)} MiB, `
     + `round time early/late ${earlyTime.toFixed(0)}/${lateTime.toFixed(0)} ms; 20 samples attached`);
   expect(navigationRequests).toHaveLength(1);
-  expect(new Set((await entries(page)).map(entry => entry.id)).size).toBe(20);
+  const stored = await entries(page);
+  expect(new Set(stored.map(entry => entry.id)).size).toBe(7);
+  expect(stored.filter(entry => entry.open)).toHaveLength(2);
+  expect(stored.filter(entry => !entry.open).map(entry => entry.score).sort((a, b) => b - a))
+    .toEqual(scores.slice(0, -2).sort((a, b) => b - a).slice(0, 5));
   expect(samples.reduce((sum, sample) => sum + sample.caught, 0)).toBeGreaterThan(0);
   expect(samples.reduce((sum, sample) => sum + sample.falseAlarms, 0)).toBeGreaterThan(0);
   expect(Math.max(...samples.map(sample => sample.heapBytes))).toBeLessThan(32 * 1024 * 1024);
