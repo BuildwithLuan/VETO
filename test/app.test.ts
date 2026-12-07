@@ -93,7 +93,7 @@ describe('app lifecycle', () => {
     expect(app.inputs).toEqual([]);
   });
 
-  it.fails('routes late previous-round inputs by timestamp after the next round starts', () => {
+  it('routes late previous-round inputs by timestamp after the next round starts', () => {
     function run(reverse: boolean) {
       const app = createApp({ audio: audio(), seed: () => 3 });
       app.press(0);

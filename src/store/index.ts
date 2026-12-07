@@ -92,6 +92,7 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
   let sequence = 0;
   let currentDay = '';
   let latest: { id: string; score: number } | null = null;
+  let recent: { id: string; day: string }[] = [];
   let saved = false;
   let running = false;
   let cached: number[] | null = null;
@@ -158,17 +159,21 @@ export function createStoredBoard(options: StoreOptions = {}): StoredBoard {
       if (!Number.isFinite(score)) throw new RangeError('Invalid score');
       const entry = { id: `${session}-${sequence++}`, score };
       latest = entry;
+      recent = [...recent, { id: entry.id, day: currentDay }].slice(-2);
       saved = false;
       enqueue({ day: currentDay, change: { kind: 'add', entry } });
       notify();
+      return entry.id;
     },
-    replace(previous, score) {
+    replace(previous, score, id) {
       refresh();
       if (!Number.isFinite(score)) throw new RangeError('Invalid score');
-      if (latest?.score !== previous) return;
-      enqueue({ day: currentDay, change: { kind: 'replace', id: latest.id, previous, score } });
-      latest = { id: latest.id, score };
-      saved = false;
+      const target = id ?? latest?.id;
+      if (!target || (target === latest?.id && latest.score !== previous)) return;
+      const day = recent.find(entry => entry.id === target)?.day;
+      if (!day) return;
+      enqueue({ day, change: { kind: 'replace', id: target, previous, score } });
+      if (target === latest?.id) { latest = { id: target, score }; saved = false; }
       notify();
     },
     topFive() {

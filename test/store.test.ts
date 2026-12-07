@@ -10,6 +10,26 @@ import { createStoredBoard } from '../src/store';
 const day = () => new Date(2026, 11, 8, 12);
 
 describe('persistent today board', () => {
+  it('amends the previous round by identity after an equal-score later round finishes', async () => {
+    const indexedDB = new IDBFactory();
+    const board = createStoredBoard({ indexedDB, now: day });
+    const app = createApp({ audio: { unlock() {}, update() {} }, board, seed: () => 3 });
+    app.press(0);
+    app.advance(40_000);
+    const original = app.state!.score;
+    app.press(40_001);
+    app.advance(80_001);
+    expect(app.state!.score).toBe(original);
+    app.press(39_400);
+    await board.whenIdle();
+    const reference = createFixedTickRound(3, 0);
+    reference.recordPress(39_400);
+    reference.advance(40_000);
+    const reload = createStoredBoard({ indexedDB, now: day });
+    await reload.whenIdle();
+    expect(reload.topFive()).toEqual([original, reference.state.score].sort((a, b) => b - a));
+    expect(reference.state.score).not.toBe(original);
+  });
   it('shows only confirmed scores while a write is pending', async () => {
     const indexedDB = new IDBFactory();
     const board = createStoredBoard({ indexedDB, now: day });

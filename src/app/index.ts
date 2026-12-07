@@ -30,6 +30,8 @@ export function createApp(options: AppOptions): App {
   const seed = options.seed ?? (() => Math.floor(Math.random() * 0x100000000));
   let phase: AppPhase = 'attract';
   let round: FixedTickRound | null = null;
+  let previousRound: { round: FixedTickRound; start: number; seed: number; scoreId: string } | null = null;
+  let scoreId: string | null = null;
   let roundSeed = 0;
   let start = 0;
   let roundId = 0;
@@ -52,7 +54,7 @@ export function createApp(options: AppOptions): App {
       }
       if (round.state.finished) {
         replay = bestCatch(roundSeed, round.inputs, config);
-        board.add(round.state.score);
+        scoreId = board.add(round.state.score);
         phase = 'result';
       }
     }
@@ -70,10 +72,20 @@ export function createApp(options: AppOptions): App {
     press(time) {
       options.audio.unlock();
       if (!Number.isFinite(time)) throw new RangeError('Invalid time');
+      if (round && time < start) {
+        if (previousRound && time >= previousRound.start && time < previousRound.start + config.roundMs) {
+          const score = previousRound.round.state.score;
+          if (previousRound.round.recordPress(time)) {
+            board.replace(score, previousRound.round.state.score, previousRound.scoreId);
+            if (phase === 'round') replay = bestCatch(previousRound.seed, previousRound.round.inputs, config);
+          }
+        }
+        return;
+      }
       if (round?.state.finished && time < start + config.roundMs) {
         const score = round.state.score;
         if (round.recordPress(time)) {
-          board.replace(score, round.state.score);
+          board.replace(score, round.state.score, scoreId ?? undefined);
           replay = bestCatch(roundSeed, round.inputs, config);
         }
         return;
@@ -83,9 +95,11 @@ export function createApp(options: AppOptions): App {
         const previous = round.state;
         if (round.recordPress(time)) options.audio.update(previous, round.state);
       } else {
+        previousRound = round && scoreId ? { round, start, seed: roundSeed, scoreId } : null;
         start = time;
         roundSeed = seed();
         round = createFixedTickRound(roundSeed, start, config);
+        scoreId = null;
         roundId++;
         phase = 'round';
       }
