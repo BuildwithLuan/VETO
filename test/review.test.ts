@@ -25,13 +25,13 @@ function playMove(state: GameState, veto: boolean): GameState {
 }
 
 describe('independent review regressions', () => {
-  it.fails('review2-6: rejects a single masher win hidden by favorable means', () => {
+  it('review2-6: rejects a single masher win hidden by favorable means', () => {
     const careful = Array<number>(200).fill(100);
     const masher = careful.map((_, seed) => seed === 199 ? 110 : 10);
     expect(() => assertMasherBalance(careful, masher)).toThrow();
   });
 
-  it.fails('review2-6: rejects a single tied seed hidden by favorable means', () => {
+  it('review2-6: rejects a single tied seed hidden by favorable means', () => {
     const careful = Array<number>(200).fill(100);
     const masher = careful.map((_, seed) => seed === 0 ? 100 : 10);
     expect(() => assertMasherBalance(careful, masher)).toThrow();
