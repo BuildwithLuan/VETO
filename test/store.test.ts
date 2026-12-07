@@ -10,6 +10,38 @@ import { createStoredBoard } from '../src/store';
 const day = () => new Date(2026, 11, 8, 12);
 
 describe('persistent today board', () => {
+  it.fails('shows only confirmed scores while a write is pending', async () => {
+    const indexedDB = new IDBFactory();
+    const board = createStoredBoard({ indexedDB, now: day });
+    await board.whenIdle();
+    board.add(420);
+    expect(board.topFive()).toEqual([]);
+    await board.whenIdle();
+    expect(board.topFive()).toEqual([420]);
+  });
+
+  it.fails('retries an aborted transaction and persists later completed rounds', async () => {
+    const indexedDB = new IDBFactory();
+    const board = createStoredBoard({ indexedDB, now: day });
+    board.add(100);
+    await board.whenIdle();
+    const transaction = IDBDatabase.prototype.transaction;
+    let abort = true;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      const tx = transaction.apply(this, args);
+      if (args[1] === 'readwrite' && abort) { abort = false; tx.abort(); }
+      return tx;
+    });
+    try {
+      board.add(420);
+      board.add(420);
+      await board.whenIdle();
+      const reload = createStoredBoard({ indexedDB, now: day });
+      await reload.whenIdle();
+      expect(reload.topFive()).toEqual([420, 420, 100]);
+    } finally { spy.mockRestore(); }
+  });
+
   it('hydrates after reload and reports updates without blocking queued scores', async () => {
     const indexedDB = new IDBFactory();
     const first = createStoredBoard({ indexedDB, now: day });
