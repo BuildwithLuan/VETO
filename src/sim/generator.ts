@@ -73,6 +73,7 @@ export function createField(seed: number, config: GameConfig): Hazard[][] {
   const field: Hazard[][] = [];
   // A slowly changing hazard zone leaves safe routes without locking beats to a fixed pattern.
   let zone: number[] = [];
+  let zonePhase = -1;
   for (const [beat, impactTick] of commits.entries()) {
     if (beat === 0 || config.lanes <= 2) { field.push([]); continue; }
     const forbidden = new Set(Array.from({ length: config.lanes }, (_, lane) => lane)
@@ -80,9 +81,16 @@ export function createField(seed: number, config: GameConfig): Hazard[][] {
     let rng = (seed ^ Math.imul(beat, 0x9e3779b9) ^ 0x7f4a7c15) >>> 0;
     let draw: number;
     [draw, rng] = random(rng);
-    if (beat === 1 || draw < 0.06) {
-      zone = Array.from({ length: config.lanes }, (_, lane) => lane);
-      while (zone.length > Math.max(2, config.lanes - 3)) {
+    const phase = Math.min(3, Math.floor(impactTick * config.tickMs / config.roundMs * 4));
+    if (beat === 1 || phase !== zonePhase || draw < (phase === 1 ? 0.03 : 0.06)) {
+      zonePhase = phase;
+      [draw, rng] = random(rng);
+      const [widthDraw] = random(rng);
+      const width = Math.min(config.lanes - 1, Math.max(2, Math.floor(2 + widthDraw + config.lanes * ramp(config.badShare, impactTick * config.tickMs, config.roundMs) * 2.3)));
+      zone = Array.from({ length: config.lanes }, (_, lane) => lane)
+        .filter(lane => config.lanes !== 5 || width < 4 || lane !== 2 || (phase >= 2 && draw < 0.1));
+      const size = config.lanes === 5 ? (phase === 1 ? 2 : width) : Math.max(2, config.lanes - 3);
+      while (zone.length > size) {
         [draw, rng] = random(rng);
         zone.splice(Math.floor(draw * zone.length), 1);
       }
@@ -95,13 +103,17 @@ export function createField(seed: number, config: GameConfig): Hazard[][] {
       continue;
     }
     [draw, rng] = random(rng);
-    if (draw < 0.01) { field.push([]); continue; }
+    if (draw < 0.001) { field.push([]); continue; }
     const eligible = zone.filter(lane => !forbidden.has(lane));
     if (eligible.length === 0) { field.push([]); continue; }
     [draw, rng] = random(rng);
-    const retained = previous.filter(lane => eligible.includes(lane));
-    const first = retained.length > 0 && draw < 0.9
-      ? retained[Math.floor(draw / 0.9 * retained.length)] : eligible[Math.floor((retained.length ? (draw - 0.9) / 0.1 : draw) * eligible.length)];
+    const inner = eligible.filter(lane => lane === Math.floor(config.lanes / 2) - 1 || lane === Math.floor(config.lanes / 2) + 1);
+    const primary = config.lanes === 5 && inner.length && draw < (phase === 1 ? 0.99 : phase === 2 ? 0.7 : phase === 3 ? 0.1 : 0) ? inner : eligible;
+    [draw, rng] = random(rng);
+    const retained = previous.filter(lane => primary.includes(lane));
+    const retention = phase >= 2 ? 0.99 : 0.9;
+    const first = retained.length > 0 && draw < retention
+      ? retained[Math.floor(draw / retention * retained.length)] : primary[Math.floor((retained.length ? (draw - retention) / (1 - retention) : draw) * primary.length)];
     const candidates = eligible.filter(lane => {
       if (lane === first) return false;
       return [first, lane].every(hazard => [hazard - 1, hazard + 1]
@@ -109,7 +121,7 @@ export function createField(seed: number, config: GameConfig): Hazard[][] {
     });
     [draw, rng] = random(rng);
     const lanes = [first];
-    if (draw < 0.95 && config.lanes > 3 && candidates.length > 0) {
+    if (draw < (phase === 3 ? 0.9 : phase === 2 ? 0.99 : 0.95) && config.lanes > 3 && candidates.length > 0) {
       [draw, rng] = random(rng);
       const recent = candidates.filter(lane => field.slice(Math.max(1, beat - 3), beat)
         .some(hazards => hazards.some(hazard => hazard.lane === lane)));

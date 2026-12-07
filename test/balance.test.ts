@@ -4,7 +4,7 @@ import { createBot, createGame, defaultConfig, observe, ramp, step } from '../sr
 import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 describe('balance across 200 seeds', () => {
-  it.fails('tracks realized shares for each bot on the same 200 seeds', () => {
+  it('tracks realized shares for each bot on the same 200 seeds', () => {
     for (const kind of ['never', 'careful', 'masher'] as const) {
       const bands = Array.from({ length: 4 }, () => ({ count: 0, bad: 0, decoy: 0, expectedBad: 0, expectedDecoy: 0 }));
       for (let seed = 0; seed < 200; seed++) {
