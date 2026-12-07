@@ -4,14 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit && eslint . && vitest run",
+    "check": "tsc --noEmit && tsc -p e2e/tsconfig.json && eslint . && vitest run",
     "test": "vitest run",
+    "e2e": "playwright test",
     "dev": "vite",
     "build": "vite build",
     "booth": "node scripts/booth.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
     "eslint": "^9.0.0",
     "fake-indexeddb": "^6.2.9",
     "fast-check": "^4.0.0",
