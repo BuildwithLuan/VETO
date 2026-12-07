@@ -15,6 +15,7 @@ export interface GameConfig {
   goodPoints: number;
   streakPerMultiplier: number;
   maxMultiplier: number;
+  rankThresholds: { reviewer: number; lead: number; principal: number };
 }
 
 export const TICK_MS = 1000 / 120;
@@ -36,6 +37,7 @@ export const defaultConfig: GameConfig = {
   goodPoints: 10,
   streakPerMultiplier: 3,
   maxMultiplier: 4,
+  rankThresholds: { reviewer: 0.4, lead: 0.7, principal: 0.9 },
 };
 
 export function ramp(range: { start: number; end: number }, ms: number, roundMs: number): number {

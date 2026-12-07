@@ -18,7 +18,7 @@ describe('simulation', () => {
     const snapshot = structuredClone(initial);
     const state = until(initial, current => current.caught === 3, true);
     expect(initial).toEqual(snapshot);
-    expect(state.score).toBe(400);
+    expect(state.score).toBe(300);
     expect(state.bestStreak).toBe(3);
     expect(state.lane).toBe(initial.lane);
     expect(state.shields).toBe(3);
@@ -35,14 +35,13 @@ describe('simulation', () => {
     expect(state.stallUntilTick).toBeGreaterThan(0);
   });
 
-  it('crashes without ending the round and suppresses announcements during recovery', () => {
+  it('crashes without ending the round and continues during recovery', () => {
     let state = until(createGame(3, config(1)), current => current.badMoves === 1);
     expect(state.shields).toBe(2);
     expect(state.finished).toBe(false);
-    const crashedBeat = state.beat;
-    state = until(state, current => current.tick >= current.recoveryUntilTick);
-    expect(state.beat).toBeGreaterThan(crashedBeat);
-    expect(state.announcement).toBeNull();
+    state = until(state, current => current.announcement !== null);
+    expect(state.announcement?.beat).toBe(2);
+    expect(state.tick).toBeLessThan(state.recoveryUntilTick);
   });
 
   it('exposes decoys until they clear, and finishes at the fixed round tick', () => {

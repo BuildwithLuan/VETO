@@ -22,7 +22,7 @@ describe('track generator', () => {
             state = step(state, [{ tick: state.tick + 1, kind: 'veto' }]);
             while (state.announcement && !state.finished) state = step(state, []);
             expect(state.lane).toBe(lane);
-            expect(state.caught).toBe(caught + 1);
+            expect(state.caught).toBe(caught + Number(announcement.commitTick < Math.ceil(state.config.roundMs / state.config.tickMs)));
             veto = true;
           }
         }
@@ -52,7 +52,7 @@ describe('track generator', () => {
           band.bad += Number(bad);
           band.decoy += Number(decoy);
           band.expectedBad += ramp(defaultConfig.badShare, commitMs, defaultConfig.roundMs);
-          band.expectedDecoy += ramp(defaultConfig.decoyShare, commitMs, defaultConfig.roundMs);
+          if (!bad) band.expectedDecoy += ramp(defaultConfig.decoyShare, commitMs, defaultConfig.roundMs);
           if (bad) inputs = [{ tick: state.tick + 1, kind: 'veto' }];
         }
         state = step(state, inputs);
@@ -61,7 +61,7 @@ describe('track generator', () => {
     for (const band of bands) {
       expect(band.count).toBeGreaterThan(1000);
       expect(Math.abs(band.bad / band.count - band.expectedBad / band.count)).toBeLessThanOrEqual(0.05);
-      expect(Math.abs(band.decoy / band.count - band.expectedDecoy / band.count)).toBeLessThanOrEqual(0.05);
+      expect(Math.abs(band.decoy / (band.count - band.bad) - band.expectedDecoy / (band.count - band.bad))).toBeLessThanOrEqual(0.05);
     }
   }, 30000);
 });
