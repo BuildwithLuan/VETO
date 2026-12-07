@@ -15,3 +15,16 @@ are regression indicators under accelerated virtual time, not a real-time FPS or
 whole-process memory benchmark. The tests fail on browser errors, failed requests,
 HTTP errors and external requests; Chrome's automatic, unused `/favicon.ico` probe
 is the sole console-error exception because the application does not provide it.
+
+## Screenshots
+
+Run `npm run e2e -- e2e/screenshots.e2e.ts --trace off` (set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` as above if needed). The test saves PNGs
+to the gitignored `e2e/screenshots/`: `attract-`, `round-`, and `result-` for
+both `1280x720` and `1920x1080`. Existing files with those names are overwritten.
+
+The test fixes the UTC clock and round seed, finds a bad mid-round announcement
+using no-input simulation, and vetoes it with the keyboard. It checks the drawn
+announcement, result counters and score against the simulation, a visible best
+catch replay with catch feedback, and PNG dimensions. It uses a fresh browser
+context per resolution; no existing scores are required.
