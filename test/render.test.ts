@@ -117,17 +117,22 @@ describe('canvas rendering', () => {
     const size = { width: 1000, height: 700 };
     const strokes: string[] = [];
     const fills: string[] = [];
-    ctx.stroke.mockImplementation(() => { strokes.push(ctx.strokeStyle); });
+    const hazardYs: number[] = [];
+    ctx.stroke.mockImplementation(() => {
+      strokes.push(ctx.strokeStyle);
+      if (ctx.strokeStyle === '#ff5964') hazardYs.push(ctx.moveTo.mock.lastCall![1]);
+    });
     ctx.fill.mockImplementation(() => { fills.push(ctx.fillStyle); });
     renderer.render(drawing, state, size);
     expect(strokes).toContain('#ff5964');
     expect(fills).toContain('#ff5964');
     expect(strokes).not.toContain('#ffbf57');
-    const firstHazardY = ctx.moveTo.mock.calls[6][1];
+    const firstHazardY = hazardYs[0];
+    hazardYs.length = 0;
     ctx.moveTo.mockClear();
     const later = { ...state, tick: state.tick + 5 };
     renderer.render(drawing, later, size);
-    expect(ctx.moveTo.mock.calls[6][1]).toBeGreaterThan(firstHazardY);
+    expect(hazardYs[0]).toBeGreaterThan(firstHazardY);
   });
 
   it('pulses at the scheduled commit of an actually skipped announcement', () => {

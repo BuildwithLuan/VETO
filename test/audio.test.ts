@@ -164,7 +164,9 @@ describe('audio', () => {
         state = step(state, []);
         const announcement = state.announcement;
         if (announcement && announcement.hazards.some(hazard =>
-          hazard.lane === announcement.targetLane && hazard.beat === announcement.beat) === bad) {
+          hazard.lane === announcement.targetLane && hazard.beat === announcement.beat) === bad
+          && (bad || !veto || !announcement.hazards.some(hazard => hazard.lane === state.lane
+            && hazard.beat === announcement.beat))) {
           audio.update(previous, state);
           break;
         }

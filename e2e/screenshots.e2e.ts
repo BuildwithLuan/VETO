@@ -155,6 +155,28 @@ for (const { width, height } of [{ width: 1280, height: 720 }, { width: 1920, he
   });
 }
 
+for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
+  test(`protects attract text with an opaque backdrop at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    const title = page.locator('.attract-title');
+    await expect(title).toBeVisible();
+    expect(await title.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(7, 21, 37)');
+    const box = (await title.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    for (const child of await title.locator('h1, p').all()) {
+      const text = (await child.boundingBox())!;
+      expect(text.x).toBeGreaterThan(box.x);
+      expect(text.y).toBeGreaterThan(box.y);
+      expect(text.x + text.width).toBeLessThan(box.x + box.width);
+      expect(text.y + text.height).toBeLessThan(box.y + box.height);
+    }
+  });
+}
+
 test('places the board below the title on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

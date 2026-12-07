@@ -4,7 +4,7 @@ import { createGame, defaultConfig, observe, ramp, step } from '../src';
 import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 describe('balance across 200 seeds', () => {
-  it.fails('varies hazard lanes between beats and limits consecutive lane runs', () => {
+  it('varies hazard lanes between beats and limits consecutive lane runs', () => {
     let repeats = 0;
     let comparisons = 0;
     let longestRun = 0;
@@ -77,8 +77,8 @@ describe('balance across 200 seeds', () => {
       console.log({ phase: phase + 1, bad: band.bad / band.count, expectedBad: band.expectedBad / band.count,
         decoy: band.decoy / (band.count - band.bad), expectedDecoy: band.expectedDecoy / (band.count - band.bad) });
       expect(band.count).toBeGreaterThan(1000);
-      expect(Math.abs(band.bad / band.count - band.expectedBad / band.count)).toBeLessThanOrEqual(0.05);
-      expect(Math.abs(band.decoy / (band.count - band.bad) - band.expectedDecoy / (band.count - band.bad))).toBeLessThanOrEqual(0.05);
+      expect.soft(Math.abs(band.bad / band.count - band.expectedBad / band.count)).toBeLessThanOrEqual(0.05);
+      expect.soft(Math.abs(band.decoy / (band.count - band.bad) - band.expectedDecoy / (band.count - band.bad))).toBeLessThanOrEqual(0.05);
     }
   }, 30000);
 });

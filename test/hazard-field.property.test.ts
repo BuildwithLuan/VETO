@@ -38,6 +38,21 @@ describe('hazard field', () => {
       }
     }
   });
+
+  it('limits lane runs for arbitrary seeds and track widths', () => {
+    fc.assert(fc.property(fc.integer(), fc.integer({ min: 2, max: 8 }), (seed, lanes) => {
+      const state = createGame(seed, { ...defaultConfig, lanes });
+      const runs = Array<number>(lanes).fill(0);
+      for (const hazards of state.field) {
+        expect(new Set(hazards.map(hazard => hazard.lane)).size).toBe(hazards.length);
+        for (let lane = 0; lane < lanes; lane++) {
+          runs[lane] = hazards.some(hazard => hazard.lane === lane) ? runs[lane] + 1 : 0;
+          expect(runs[lane]).toBeLessThanOrEqual(3);
+        }
+      }
+    }), { seed: 2029, numRuns: 200 });
+  });
+
   it('a hazard, once shown in observe().approachingHazards, is present at its impact unchanged', () => {
     for (const kind of ['never', 'masher', 'careful', 'jittery', 'random'] as const satisfies readonly (BotKind | 'random')[]) fc.assert(fc.property(
       fc.integer(),

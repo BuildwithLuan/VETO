@@ -240,6 +240,44 @@ describe('presentation v2', () => {
     expect(hazardY).toBe(0);
   });
 
+  it('draws a faint impact line across the track at the ship and hazard impact row', () => {
+    const spy = vi.spyOn(simulation, 'observe');
+    const hazard = { lane: 1, beat: 4, spawnTick: 10, impactTick: 110 };
+    spy.mockReturnValue(view({ tick: 110, approachingHazards: [hazard] }));
+    for (const { viewport, logicalWidth, logicalHeight, fraction } of [
+      { viewport: size, logicalWidth: 1000, logicalHeight: 700, fraction: 1 },
+      { viewport: size, logicalWidth: 1000, logicalHeight: 700, fraction: 0.72 },
+      { viewport: { width: 1920, height: 1080 }, logicalWidth: 1920 * 700 / 1080, logicalHeight: 700, fraction: 1 },
+      { viewport: { width: 390, height: 844 }, logicalWidth: 600, logicalHeight: 1000, fraction: 1 },
+    ]) {
+      const { ctx, drawing } = context();
+      const strokes: { from: number[]; to: number[]; style: string; width: number }[] = [];
+      const centers: number[] = [];
+      ctx.stroke.mockImplementation(() => {
+        strokes.push({ from: ctx.moveTo.mock.lastCall!, to: ctx.lineTo.mock.lastCall!, style: ctx.strokeStyle, width: ctx.lineWidth });
+      });
+      const laneWidth = logicalWidth * fraction * 0.8 / 5;
+      const radius = Math.min(laneWidth * 0.3, 42);
+      ctx.fill.mockImplementation(() => {
+        if (ctx.fillStyle === '#ff5964' || ctx.fillStyle === '#5ac8fa') {
+          centers.push(ctx.moveTo.mock.lastCall![1] + radius);
+        }
+      });
+      createRoundRenderer().render(drawing, inaccessibleState, viewport, { trackFraction: fraction });
+      const row = logicalHeight * 0.84;
+      const line = strokes.find(stroke => stroke.from[0] === logicalWidth * fraction * 0.1
+        && stroke.to[0] === logicalWidth * fraction * 0.1 + logicalWidth * fraction * 0.8
+        && stroke.from[1] === row && stroke.to[1] === row);
+      expect(line).toBeDefined();
+      expect(line!.style).toMatch(/^rgba\(\d+,\s*\d+,\s*\d+,\s*0\.\d+\)$/);
+      const opacity = Number(line!.style.match(/0\.\d+/)![0]);
+      expect(opacity).toBeGreaterThan(0);
+      expect(opacity).toBeLessThanOrEqual(0.35);
+      expect(line!.width).toBeLessThanOrEqual(2);
+      expect(centers).toEqual([row, row]);
+    }
+  });
+
   it('draws non-colliding target-lane hazards exactly like impact hazards', () => {
     const spy = vi.spyOn(simulation, 'observe');
     const announcement: NonNullable<Observation['announcement']> = {

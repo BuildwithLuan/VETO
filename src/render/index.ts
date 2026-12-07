@@ -147,7 +147,7 @@ function drawHud(ctx: CanvasRenderingContext2D, view: Observation, width: number
 }
 
 function drawTrack(ctx: CanvasRenderingContext2D, view: Observation, width: number, height: number, pulse: number, reduced: boolean): void {
-  const { left, width: trackWidth, laneWidth, top, bottom } = track(width, height, view.hazards.length);
+  const { left, width: trackWidth, laneWidth, top, bottom, shipY } = track(width, height, view.hazards.length);
   ctx.fillStyle = 'rgba(7, 21, 37, 0.78)';
   ctx.fillRect(left, top, trackWidth, bottom - top);
   if (view.announcement) {
@@ -171,6 +171,12 @@ function drawTrack(ctx: CanvasRenderingContext2D, view: Observation, width: numb
     ctx.lineTo(left + lane * laneWidth, bottom);
     ctx.stroke();
   }
+  ctx.strokeStyle = 'rgba(180, 226, 250, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(left, shipY);
+  ctx.lineTo(left + trackWidth, shipY);
+  ctx.stroke();
 }
 
 function drawHazards(ctx: CanvasRenderingContext2D, view: Observation, width: number, height: number, reduced: boolean): void {

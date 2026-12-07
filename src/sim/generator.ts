@@ -70,27 +70,62 @@ export function createField(seed: number, config: GameConfig): Hazard[][] {
     commits.push(Math.ceil(ms / config.tickMs));
     ms = nextCommitMs(ms, config);
   }
-  return commits.map((impactTick, beat) => {
-    if (beat === 0 || config.lanes <= 2) return [];
-    let rng = (seed ^ Math.imul(Math.floor((beat - 1) / 3), 0x9e3779b9) ^ 0x5645544f) >>> 0;
+  const field: Hazard[][] = [];
+  // A slowly changing hazard zone leaves safe routes without locking beats to a fixed pattern.
+  let zone: number[] = [];
+  for (const [beat, impactTick] of commits.entries()) {
+    if (beat === 0 || config.lanes <= 2) { field.push([]); continue; }
+    const forbidden = new Set(Array.from({ length: config.lanes }, (_, lane) => lane)
+      .filter(lane => beat >= 4 && field.slice(beat - 3, beat).every(hazards => hazards.some(hazard => hazard.lane === lane))));
+    let rng = (seed ^ Math.imul(beat, 0x9e3779b9) ^ 0x7f4a7c15) >>> 0;
     let draw: number;
     [draw, rng] = random(rng);
-    if (draw < 0.22) return [];
+    if (beat === 1 || draw < 0.06) {
+      zone = Array.from({ length: config.lanes }, (_, lane) => lane);
+      while (zone.length > Math.max(2, config.lanes - 3)) {
+        [draw, rng] = random(rng);
+        zone.splice(Math.floor(draw * zone.length), 1);
+      }
+    }
     [draw, rng] = random(rng);
-    const first = Math.floor(draw * config.lanes);
-    const candidates = Array.from({ length: config.lanes }, (_, lane) => lane).filter(lane => {
+    const previous = field[beat - 1].map(hazard => hazard.lane);
+    if (beat > 1 && draw < 0.05 && previous.every(lane => !forbidden.has(lane) && zone.includes(lane))
+      && (beat < 3 || previous.join(',') !== field[beat - 2].map(hazard => hazard.lane).join(','))) {
+      field.push(previous.map(lane => ({ lane, beat, impactTick })));
+      continue;
+    }
+    [draw, rng] = random(rng);
+    if (draw < 0.01) { field.push([]); continue; }
+    const eligible = zone.filter(lane => !forbidden.has(lane));
+    if (eligible.length === 0) { field.push([]); continue; }
+    [draw, rng] = random(rng);
+    const retained = previous.filter(lane => eligible.includes(lane));
+    const first = retained.length > 0 && draw < 0.9
+      ? retained[Math.floor(draw / 0.9 * retained.length)] : eligible[Math.floor((retained.length ? (draw - 0.9) / 0.1 : draw) * eligible.length)];
+    const candidates = eligible.filter(lane => {
       if (lane === first) return false;
       return [first, lane].every(hazard => [hazard - 1, hazard + 1]
         .some(neighbour => neighbour >= 0 && neighbour < config.lanes && neighbour !== first && neighbour !== lane));
     });
     [draw, rng] = random(rng);
     const lanes = [first];
-    if (draw < 0.8 && config.lanes > 3 && candidates.length > 0) {
-      [draw] = random(rng);
-      lanes.push(candidates[Math.floor(draw * candidates.length)]);
+    if (draw < 0.95 && config.lanes > 3 && candidates.length > 0) {
+      [draw, rng] = random(rng);
+      const recent = candidates.filter(lane => field.slice(Math.max(1, beat - 3), beat)
+        .some(hazards => hazards.some(hazard => hazard.lane === lane)));
+      const pool = recent.length > 0 && draw < 0.98 ? recent : candidates;
+      [draw, rng] = random(rng);
+      lanes.push(pool[Math.floor(draw * pool.length)]);
     }
-    return lanes.sort((a, b) => a - b).map(lane => ({ lane, beat, impactTick }));
-  });
+    lanes.sort((a, b) => a - b);
+    [draw] = random(rng);
+    if (draw < 0.15 && lanes.join(',') === previous.join(',')) {
+      if (lanes.length === 2) lanes.splice(Math.floor(draw / 0.15 * 2), 1);
+      else if (eligible.length > 1) lanes[0] = eligible.find(lane => lane !== lanes[0])!;
+    }
+    field.push(lanes.map(lane => ({ lane, beat, impactTick })));
+  }
+  return field;
 }
 
 export function generateAnnouncement(

@@ -156,7 +156,7 @@ describe('independent review regressions', () => {
     expect(mean(jittery)).toBeGreaterThan(mean(never));
     expect(mean(careful)).toBeGreaterThan(mean(masher));
     expect(mean(masher)).toBeLessThan(0.6 * mean(careful));
-    expect(careful.filter((score, seed) => score <= masher[seed])).toHaveLength(11);
+    expect(careful.filter((score, seed) => score <= masher[seed])).toHaveLength(16);
     expect(() => assertMasherBalance(careful, masher)).toThrow();
   }, 30000);
 

@@ -6,6 +6,7 @@ canvas { touch-action: none; }
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; text-align: center; }
 .overlay[hidden] { display: none; }
 #attract { background: rgba(3, 14, 29, .66); grid-template-columns: 72% 28%; }
+.attract-title { max-width: 90%; padding: 1.5rem 2rem; background: #071525; border-radius: 1rem; }
 .attract-title h1 { font-size: clamp(5rem, 13vw, 11rem); letter-spacing: .08em; line-height: 1; text-shadow: 0 0 48px rgba(90, 200, 250, .55); }
 .attract-title p { font-size: clamp(1.3rem, 2.4vw, 2.2rem); }
 .attract-title .prompt { margin-top: 2rem; animation: pulse 2s ease-in-out infinite; }
