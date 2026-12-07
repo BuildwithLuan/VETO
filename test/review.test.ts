@@ -94,4 +94,29 @@ describe('independent review regressions', () => {
     expect(observe(state).announcement?.commitTick).toBe(108);
     expect(playMove(state, true).caught).toBe(1);
   });
+
+  it('review-6: allocates exact phase quotas with decoys measured among good moves', () => {
+    const settings = { ...config(0.5, 0.5), beatMs: { start: 400, end: 400 }, leadMs: { start: 200, end: 200 } };
+    for (let seed = 0; seed < 10; seed++) {
+      const state = createGame(seed, settings);
+      const phases = Array.from({ length: 4 }, () => ({ bad: 0, decoy: 0, good: 0 }));
+      state.moves.forEach((move, index) => phases[Math.floor((index + 1) * 400 / 10000)][move]++);
+      for (const phase of phases) {
+        const total = phase.bad + phase.decoy + phase.good;
+        expect(phase.bad).toBe(Math.round(total * 0.5));
+        expect(phase.decoy).toBe(Math.round((total - phase.bad) * 0.5));
+      }
+    }
+  });
+
+  it('review-7: uses the first lead and exact ceiling for fractional commit times', () => {
+    expect(advance(createGame(1), 23).announcement).toBeNull();
+    expect(advance(createGame(1), 24).announcement?.startTick).toBe(24);
+    const settings = { ...config(1), beatMs: { start: 900.000000001, end: 900.000000001 } };
+    let state = advance(createGame(1, settings), 108);
+    expect(state.announcement?.commitTick).toBe(109);
+    expect(state.badMoves).toBe(0);
+    state = step(state, []);
+    expect(state.badMoves).toBe(1);
+  });
 });
