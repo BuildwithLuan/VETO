@@ -38,7 +38,7 @@ export function createBot(kind: BotKind, seed: number): Bot {
         }
       }
     }
-    if (pressTick !== null && pressTick <= observation.tick + 1 && pressTick <= announcement.commitTick && !announcement.vetoed) {
+    if (pressTick !== null && pressTick <= observation.tick + 1 && observation.tick + 1 < announcement.commitTick && !announcement.vetoed) {
       pressTick = null;
       return [{ tick: observation.tick + 1, kind: 'veto' }];
     }

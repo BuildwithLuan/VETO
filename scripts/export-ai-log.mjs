@@ -15,7 +15,7 @@ if (!existsSync(index)) { console.error('No Junie sessions found'); process.exit
 const forbidden = [
   new RegExp('"series' + 'StateDelta"'), new RegExp('"includes' + 'FullState"'), new RegExp('grid-started' + '-feed'),
   new RegExp('title,series_id,' + 'game_id,game_number'),
-  /(api[_-]?key|secret|token|password)\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}/i,
+  /(api[_-]?key|secret|token|password)\s*[:=]\s*['"]?[A-Za-z0-9_-]{16,}/i,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
 const out = join(repo, 'docs', 'ai-log');
