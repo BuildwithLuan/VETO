@@ -1,25 +1,40 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createBot, createGame, defaultConfig, observe, step, type BotKind, type GameState, type Input, type Observation } from '../src';
+import { nextCommitMs } from '../src/sim/generator';
+
+function persistenceChecker(initial: GameState): (state: GameState, view: Observation) => void {
+  const commits = [0];
+  let ms = initial.config.beatMs.start;
+  for (let beat = 1; beat < initial.field.length; beat++) {
+    commits.push(Math.ceil(ms / initial.config.tickMs));
+    ms = nextCommitMs(ms, initial.config);
+  }
+  const expected = initial.field.flatMap(hazards => hazards.map(hazard => ({
+    ...hazard, spawnTick: commits[Math.max(0, hazard.beat - 3)],
+  })));
+  return (state, view) => {
+    const active = expected.filter(hazard => hazard.spawnTick <= state.tick && state.tick <= hazard.impactTick);
+    const actual = view.approachingHazards;
+    if (actual.length !== active.length || actual.some((hazard, index) => {
+      const field = active[index];
+      return hazard.lane !== field.lane || hazard.beat !== field.beat
+        || hazard.spawnTick !== field.spawnTick || hazard.impactTick !== field.impactTick;
+    })) expect(actual).toEqual(active);
+  };
+}
 
 function checkPersistence(viewOf: (state: GameState) => Observation): void {
   let state = createGame(3);
-  const shown = new Map<string, Observation['approachingHazards'][number]>();
+  const check = persistenceChecker(state);
   while (!state.finished) {
-    const view = viewOf(state);
-    for (const hazard of view.approachingHazards) shown.set(`${hazard.beat}:${hazard.lane}`, hazard);
-    for (const [key, hazard] of shown) {
-      if (hazard.impactTick === state.tick) {
-        expect(view.approachingHazards).toContainEqual(hazard);
-        shown.delete(key);
-      }
-    }
+    check(state, viewOf(state));
     state = step(state, []);
   }
 }
 
 describe('hazard field', () => {
-  it.fails('detects a single-tick mid-flight disappearance', () => {
+  it('detects a single-tick mid-flight disappearance', () => {
     expect(() => checkPersistence(state => {
       const view = observe(state);
       return state.tick === 100 ? { ...view, approachingHazards: [] } : view;
@@ -75,7 +90,7 @@ describe('hazard field', () => {
     }), { seed: 2029, numRuns: 200 });
   });
 
-  it('a hazard, once shown in observe().approachingHazards, is present at its impact unchanged', () => {
+  it('matches the fixed field on every tick from spawn through impact', () => {
     for (const kind of ['never', 'masher', 'careful', 'jittery', 'random'] as const satisfies readonly (BotKind | 'random')[]) fc.assert(fc.property(
       fc.integer(),
       fc.array(fc.integer({ min: 1, max: 4800 }), { maxLength: 100 }),
@@ -83,19 +98,10 @@ describe('hazard field', () => {
         let state = createGame(seed);
         const bot = kind === 'random' ? null : createBot(kind, seed ^ 0x9e3779b9);
         const randomTicks = new Set(ticks);
-        const shown = new Map<string, { lane: number; beat: number; impactTick: number; spawnTick: number }>();
+        const check = persistenceChecker(state);
         while (!state.finished) {
           const view = observe(state);
-          for (const hazard of view.approachingHazards) {
-            const key = `${hazard.beat}:${hazard.lane}`;
-            if (!shown.has(key)) shown.set(key, hazard);
-          }
-          for (const [key, hazard] of shown) {
-            if (hazard.impactTick === state.tick) {
-              expect(view.approachingHazards).toContainEqual(hazard);
-              shown.delete(key);
-            }
-          }
+          check(state, view);
           const inputs: Input[] = bot ? bot(view) : randomTicks.has(state.tick + 1)
             ? [{ tick: state.tick + 1, kind: 'veto' }] : [];
           state = step(state, inputs);
