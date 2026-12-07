@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import './style.css';
 import { createApp } from './app';
+import { createAbout } from './app/about';
 import { createAudio } from './audio';
 import { createInput } from './input';
 import { createRoundRenderer, sizeCanvas } from './render';
@@ -14,6 +15,7 @@ const resultDetails = document.querySelector<HTMLElement>('#result-details')!;
 const resultRank = document.querySelector<HTMLElement>('#result-rank')!;
 const resultStreak = document.querySelector<HTMLElement>('#result-streak')!;
 const board = document.querySelector<HTMLElement>('#board')!;
+const about = createAbout(window, document.querySelector<HTMLElement>('#about')!);
 const audio = createAudio();
 const storedBoard = createStoredBoard();
 const app = createApp({ audio, board: storedBoard });
@@ -88,6 +90,7 @@ function onPageHide(event: PageTransitionEvent): void {
   window.removeEventListener('pagehide', onPageHide);
   input.dispose();
   audio.dispose();
+  about.dispose();
   storedBoard.dispose();
 }
 window.addEventListener('pagehide', onPageHide);
