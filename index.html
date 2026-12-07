@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#071525">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <title>VETO</title>
+  </head>
+  <body>
+    <main>
+      <canvas id="game" aria-label="VETO game"></canvas>
+      <section id="attract" class="overlay">
+        <div class="card">
+          <h1>VETO</h1>
+          <p>Stop the bad moves.</p>
+          <p class="prompt">Press to start</p>
+          <h2>Today top 5</h2>
+          <p id="board">—</p>
+        </div>
+      </section>
+      <section id="result" class="overlay" hidden>
+        <div class="card">
+          <h1 id="result-rank"></h1>
+          <p id="result-details"></p>
+          <p id="result-streak"></p>
+          <p class="prompt">Press to start</p>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

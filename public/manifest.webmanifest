@@ -1,0 +1,9 @@
+{
+  "name": "VETO",
+  "short_name": "VETO",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#071525",
+  "theme_color": "#071525",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,13 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #071525; color: #f4faff; }
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+main, canvas { display: block; width: 100%; height: 100%; }
+canvas { touch-action: none; }
+.overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; text-align: center; }
+.overlay[hidden] { display: none; }
+#attract { place-items: start; padding: 1rem; text-align: left; }
+.card { max-width: 90vw; padding: 1.5rem 2rem; background: rgba(7, 21, 37, .88); border: 2px solid #5ac8fa; border-radius: 1rem; }
+h1 { margin: 0; font-size: clamp(2.5rem, 8vw, 5rem); color: #5ac8fa; }
+h2 { margin: 1.5rem 0 .25rem; font-size: 1rem; text-transform: uppercase; }
+p { margin: .75rem 0; font-size: clamp(1rem, 2.5vw, 1.4rem); }
+.prompt { color: #70efbb; font-weight: bold; }

@@ -7,7 +7,8 @@
     "check": "tsc --noEmit && eslint . && vitest run",
     "test": "vitest run",
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "booth": "node scripts/booth.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
