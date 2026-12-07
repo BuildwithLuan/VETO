@@ -1,9 +1,47 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { createGame, defaultConfig, observe, ramp, step } from '../src';
+import { createBot, createGame, defaultConfig, observe, ramp, step } from '../src';
 import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 describe('balance across 200 seeds', () => {
+  it.fails('tracks realized shares for each bot on the same 200 seeds', () => {
+    for (const kind of ['never', 'careful', 'masher'] as const) {
+      const bands = Array.from({ length: 4 }, () => ({ count: 0, bad: 0, decoy: 0, expectedBad: 0, expectedDecoy: 0 }));
+      for (let seed = 0; seed < 200; seed++) {
+        let state = createGame(seed);
+        const bot = createBot(kind, seed ^ 0x9e3779b9);
+        let checkedBeat = 0;
+        while (!state.finished) {
+          const view = observe(state);
+          const announcement = view.announcement;
+          if (announcement && announcement.commitTick < Math.ceil(defaultConfig.roundMs / defaultConfig.tickMs)
+            && announcement.beat !== checkedBeat) {
+            checkedBeat = announcement.beat;
+            const hazards = view.hazards[announcement.targetLane];
+            const bad = hazards.some(hazard => hazard.beat === announcement.beat);
+            const decoy = !bad && hazards.some(hazard => hazard.beat === announcement.beat + 1 || hazard.beat === announcement.beat + 2);
+            const commitMs = state.nextCommitMs;
+            const band = bands[Math.min(3, Math.floor(commitMs / defaultConfig.roundMs * 4))];
+            band.count++;
+            band.bad += Number(bad);
+            band.decoy += Number(decoy);
+            band.expectedBad += ramp(defaultConfig.badShare, commitMs, defaultConfig.roundMs);
+            if (!bad) band.expectedDecoy += ramp(defaultConfig.decoyShare, commitMs, defaultConfig.roundMs);
+          }
+          state = step(state, bot(view));
+        }
+      }
+      for (const [phase, band] of bands.entries()) {
+        const bad = band.bad / band.count;
+        const expectedBad = band.expectedBad / band.count;
+        const decoy = band.decoy / (band.count - band.bad);
+        const expectedDecoy = band.expectedDecoy / (band.count - band.bad);
+        console.log({ kind, phase: phase + 1, bad, expectedBad, decoy, expectedDecoy });
+        expect.soft(Math.abs(bad - expectedBad), `${kind} phase ${phase + 1} bad`).toBeLessThanOrEqual(0.05);
+        expect.soft(Math.abs(decoy - expectedDecoy), `${kind} phase ${phase + 1} decoy`).toBeLessThanOrEqual(0.05);
+      }
+    }
+  }, 90000);
   it('varies hazard lanes between beats and limits consecutive lane runs', () => {
     let repeats = 0;
     let comparisons = 0;
