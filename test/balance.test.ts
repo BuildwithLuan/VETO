@@ -1,27 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { createBot, createGame, observe, step, type BotKind } from '../src';
-
-function meanScore(kind: BotKind): number {
-  let total = 0;
-  for (let seed = 0; seed < 200; seed++) {
-    let state = createGame(seed);
-    const bot = createBot(kind, seed ^ 0x9e3779b9);
-    while (!state.finished) state = step(state, bot(observe(state)));
-    total += state.score;
-  }
-  return total / 200;
-}
+import { defaultConfig } from '../src';
+import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 describe('balance across 200 seeds', () => {
   it('rewards careful play above jittery, never, and mashing', () => {
-    const careful = meanScore('careful');
-    const jittery = meanScore('jittery');
-    const never = meanScore('never');
-    const masher = meanScore('masher');
+    const carefulScores = scores('careful', defaultConfig);
+    const masherScores = scores('masher', defaultConfig);
+    const careful = mean(carefulScores);
+    const jittery = mean(scores('jittery', defaultConfig));
+    const never = mean(scores('never', defaultConfig));
+    const masher = mean(masherScores);
     console.log({ careful, jittery, never, masher });
     expect(careful).toBeGreaterThan(jittery);
     expect(jittery).toBeGreaterThan(never);
     expect(careful).toBeGreaterThan(masher);
     expect(masher).toBeLessThan(0.6 * careful);
+    assertMasherBalance(carefulScores, masherScores);
+    carefulScores.forEach((score, seed) => expect(score, `seed ${seed}`).toBeGreaterThan(masherScores[seed]));
   }, 30000);
 });

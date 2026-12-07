@@ -15,6 +15,9 @@ export function mean(values: number[]): number {
 }
 
 export function assertMasherBalance(careful: number[], masher: number[]): void {
+  expect(careful.length).toBeGreaterThan(0);
+  expect(masher).toHaveLength(careful.length);
   expect(mean(careful)).toBeGreaterThan(mean(masher));
   expect(mean(masher)).toBeLessThan(0.6 * mean(careful));
+  expect(careful.filter((score, seed) => score > masher[seed]).length / careful.length).toBeGreaterThanOrEqual(0.97);
 }
