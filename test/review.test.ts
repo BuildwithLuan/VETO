@@ -85,4 +85,13 @@ describe('independent review regressions', () => {
     expect(state.announcement).toBeNull();
     expect(step(state, [{ tick: 109, kind: 'veto' }])).toBe(state);
   });
+
+  it('review-5: rejects windows too short to observe and veto before commit', () => {
+    for (const lead of [1, defaultConfig.tickMs]) {
+      expect(() => createGame(1, { ...config(1), beatMs: { start: 900, end: 900 }, leadMs: { start: lead, end: lead } })).toThrow(RangeError);
+    }
+    const state = advance(createGame(1, { ...config(1), beatMs: { start: 900, end: 900 }, leadMs: { start: 20, end: 20 } }), 106);
+    expect(observe(state).announcement?.commitTick).toBe(108);
+    expect(playMove(state, true).caught).toBe(1);
+  });
 });
