@@ -4,6 +4,31 @@ import { createGame, defaultConfig, observe, ramp, step } from '../src';
 import { assertMasherBalance, mean, scores } from './balance-helpers';
 
 describe('balance across 200 seeds', () => {
+  it.fails('varies hazard lanes between beats and limits consecutive lane runs', () => {
+    let repeats = 0;
+    let comparisons = 0;
+    let longestRun = 0;
+    for (let seed = 0; seed < 200; seed++) {
+      const field = createGame(seed).field.slice(1);
+      const runs = Array<number>(defaultConfig.lanes).fill(0);
+      for (const [index, hazards] of field.entries()) {
+        const lanes = hazards.map(hazard => hazard.lane);
+        if (index > 0) {
+          comparisons++;
+          if (lanes.join(',') === field[index - 1].map(hazard => hazard.lane).join(',')) repeats++;
+        }
+        for (let lane = 0; lane < runs.length; lane++) {
+          runs[lane] = lanes.includes(lane) ? runs[lane] + 1 : 0;
+          longestRun = Math.max(longestRun, runs[lane]);
+        }
+      }
+    }
+    const repeatRate = repeats / comparisons;
+    console.log({ repeatRate, longestRun });
+    expect.soft(repeatRate).toBeLessThanOrEqual(0.35);
+    expect.soft(longestRun).toBeLessThanOrEqual(3);
+  });
+
   it('rewards careful play above jittery, never, and mashing', () => {
     const carefulScores = scores('careful', defaultConfig);
     const masherScores = scores('masher', defaultConfig);
