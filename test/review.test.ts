@@ -142,6 +142,21 @@ describe('independent review regressions', () => {
     expect(() => assertMasherBalance(exampleCareful, exampleMasher)).toThrow();
   }, 30000);
 
+  it('review-8: rejects a nearby real tuning that still passes the mean checks', () => {
+    const settings = { ...defaultConfig, maxMultiplier: 1, goodPoints: 0, falseAlarmPoints: -2,
+      badShare: { start: 0, end: 0.3 }, leadMs: { start: 300, end: 300 } };
+    const careful = scores('careful', settings);
+    const jittery = scores('jittery', settings);
+    const never = scores('never', settings);
+    const masher = scores('masher', settings);
+    expect(mean(careful)).toBeGreaterThan(mean(jittery));
+    expect(mean(jittery)).toBeGreaterThan(mean(never));
+    expect(mean(careful)).toBeGreaterThan(mean(masher));
+    expect(mean(masher)).toBeLessThan(0.6 * mean(careful));
+    expect(careful.filter((score, seed) => score <= masher[seed])).toHaveLength(9);
+    expect(() => assertMasherBalance(careful, masher)).toThrow();
+  }, 30000);
+
   it('review-9: every generated bad move can be avoided by a veto', () => {
     let badMovesChecked = 0;
     fc.assert(fc.property(fc.integer(), seed => {
