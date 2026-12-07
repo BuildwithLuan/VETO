@@ -1,6 +1,13 @@
+import { expect } from 'vitest';
 import type { GameState, Observation } from '../src';
 
-export function observedBad(_state: GameState, view: Observation): boolean {
+export function observedBad(state: GameState, view: Observation): boolean {
   const announcement = view.announcement;
-  return !!announcement && view.hazards[announcement.targetLane].some(hazard => hazard.beat === announcement.beat);
+  expect(announcement).not.toBeNull();
+  expect(state.announcement).not.toBeNull();
+  const actual = state.announcement!.hazards.filter(hazard => hazard.lane === state.announcement!.targetLane
+    && hazard.beat === state.announcement!.beat);
+  const observed = view.hazards[announcement!.targetLane].filter(hazard => hazard.beat === announcement!.beat);
+  expect(observed).toEqual(actual);
+  return actual.length > 0;
 }
