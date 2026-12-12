@@ -48,4 +48,4 @@ self.addEventListener('fetch', event => {
   };
 }
 
-export default defineConfig({ plugins: [offline()] });
+export default defineConfig({ base: './', plugins: [offline()] });
