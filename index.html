@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#071525">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <title>VETO</title>
+    <script type="module" crossorigin src="./assets/index-JdRsqrIK.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-P1m3lh0a.css">
+  </head>
+  <body>
+    <main>
+      <canvas id="game" aria-label="VETO game"></canvas>
+      <section id="attract" class="overlay">
+        <div class="attract-title">
+          <h1>VETO</h1>
+          <p>Stop the bad moves.</p>
+          <p class="prompt">Press to start</p>
+        </div>
+        <aside class="leaderboard"><h2>Today top 5</h2><p id="board">No scores yet</p></aside>
+        <p id="replay-label" class="replay-label" hidden>Last best catch</p>
+      </section>
+      <section id="result" class="overlay" hidden>
+        <div class="result-layout">
+          <div class="card result-card">
+            <h1 id="result-rank"></h1>
+            <p id="result-details"><span>Caught <strong id="result-caught"></strong></span> · <span>False <strong id="result-false"></strong></span> · <span>Score <strong id="result-score"></strong></span></p>
+            <p id="result-streak"></p>
+            <p id="result-saved"></p>
+            <p class="prompt">Press to start</p>
+          </div>
+          <div id="result-replay" class="result-replay" hidden>
+            <h2>Best catch</h2>
+            <canvas id="replay" aria-label="Best catch replay"></canvas>
+          </div>
+        </div>
+      </section>
+      <section id="about" class="overlay" aria-label="About" hidden>
+        <div class="card">
+          <h2>About</h2>
+          <p>The autopilot is a deterministic rule script.</p>
+          <p>Made for Cloud9 STL Hackathon 2026.</p>
+          <p class="prompt">? Close</p>
+        </div>
+      </section>
+      <div class="help">M Mute · ? About</div>
+    </main>
+  </body>
+</html>
